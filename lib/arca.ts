@@ -79,10 +79,16 @@ function firmarCms(tra: string, certPem: string, keyPem: string): string {
   }
 }
 
+const agenteArca = new https.Agent({
+  keepAlive: false,
+  minDHSize: 1024,
+  ciphers: "DEFAULT:@SECLEVEL=1",
+});
+
 function postSoap(url: string, body: string, soapAction: string): Promise<string> {
   const destino = new URL(url);
   const payload = Buffer.from(body, "utf8");
-    const action = soapAction ? `"${soapAction.replace(/"/g, "")}"` : '""';
+  const action = soapAction ? `"${soapAction.replace(/"/g, "")}"` : '""';
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
@@ -94,6 +100,7 @@ function postSoap(url: string, body: string, soapAction: string): Promise<string
         family: 4,
         servername: destino.hostname,
         timeout: 25000,
+        agent: agenteArca,
         headers: {
           Host: destino.hostname,
           "Content-Type": "text/xml; charset=utf-8",
