@@ -1,6 +1,6 @@
 {
   "name": "la-triple-l",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "scripts": {
     "sync-recursos": "node scripts/sync-recursos.mjs",
