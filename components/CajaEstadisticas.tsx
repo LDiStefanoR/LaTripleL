@@ -44,7 +44,6 @@ function Grafico({
   const n = Math.max(1, etiquetas.length);
   const anchoUtil = ancho - izq - der;
   const altoUtil = alto - arriba - abajo;
-  const paso = n <= 1 ? anchoUtil / 2 : anchoUtil / (n - (forma === "linea" ? 1 : 0));
   const yDe = (v: number) => arriba + altoUtil - (v / max) * altoUtil;
   const xDe = (i: number) => {
     if (forma === "linea") return izq + (n <= 1 ? anchoUtil / 2 : (i * anchoUtil) / (n - 1));
@@ -58,8 +57,8 @@ function Grafico({
   return (
     <div className="relative">
       <svg viewBox={`0 0 ${ancho} ${alto}`} className="h-auto w-full" role="img">
-        {ticks.map((tick) => (
-          <g key={tick}>
+        {ticks.map((tick, i) => (
+          <g key={`tick-${i}-${tick}`}>
             <line x1={izq} x2={ancho - der} y1={yDe(tick)} y2={yDe(tick)} stroke="#e5e5e5" strokeWidth="1" />
             <text x={izq - 8} y={yDe(tick) + 4} textAnchor="end" className="fill-neutral-500" fontSize="10">
               {ejePesos(tick)}
@@ -170,6 +169,10 @@ export function CajaEstadisticas({
   const idxMax = serie.maxStockCosto
     ? serie.puntos.findIndex((p) => p.clave === serie.maxStockCosto?.clave)
     : undefined;
+  const plano =
+    serie.maxStockCosto &&
+    serie.minStockCosto &&
+    serie.maxStockCosto.stockCosto === serie.minStockCosto.stockCosto;
 
   function atajo(dias: number) {
     const fin = hasta || diaArgentina();
@@ -180,7 +183,25 @@ export function CajaEstadisticas({
 
   return (
     <div className="mt-4 space-y-4">
-      <div className="flex flex-wrap items-end gap-2">
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-sm font-bold">
+          Desde
+          <input
+            type="date"
+            value={desde}
+            onChange={(e) => onRango(e.target.value, hasta)}
+            className={`${caja.campo} mt-1`}
+          />
+        </label>
+        <label className="text-sm font-bold">
+          Hasta
+          <input
+            type="date"
+            value={hasta}
+            onChange={(e) => onRango(desde, e.target.value)}
+            className={`${caja.campo} mt-1`}
+          />
+        </label>
         <div>
           <p className={caja.kicker}>Temporalidad</p>
           <div className="mt-1 flex gap-2">
@@ -242,7 +263,9 @@ export function CajaEstadisticas({
       <div className={caja.panel + " p-4"}>
         <h3 className="font-display text-2xl font-bold">Valoración de stock</h3>
         <p className="mt-1 text-sm text-neutral-600">
-          Capital reconstruido hacia atrás con ventas, devoluciones y entradas. El máximo a costo fue{" "}
+          Capital actual: <span className="font-bold">{formatoPesos(serie.stockHoyCosto)}</span> a costo ·{" "}
+          <span className="font-bold">{formatoPesos(serie.stockHoyVenta)}</span> a precio de venta. El máximo a
+          costo en el rango fue{" "}
           <span className="font-bold">
             {serie.maxStockCosto
               ? `${formatoPesos(serie.maxStockCosto.stockCosto)} el ${serie.maxStockCosto.etiqueta}`
@@ -256,6 +279,12 @@ export function CajaEstadisticas({
           </span>
           .
         </p>
+        {plano ? (
+          <p className="mt-2 text-sm font-semibold text-amber-800">
+            En este período el capital no cambia: las ventas importadas del TPV no descontaron inventario. La curva
+            se mueve con ventas de caja, devoluciones, recepciones y ajustes.
+          </p>
+        ) : null}
         <p className="mt-2 flex flex-wrap gap-3 text-xs font-bold">
           <span className="text-[#0f766e]">■ A costo</span>
           <span className="text-[#c2410c]">■ A precio de venta</span>

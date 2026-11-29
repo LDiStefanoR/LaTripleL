@@ -95,6 +95,7 @@ export function CajaPanel({
   empleado,
   cajaUsuarioId,
   ultimaFactura,
+  ultimaFacturaCae = 0,
   esAdmin,
   proveedores,
   pedidosProveedor,
@@ -134,6 +135,7 @@ export function CajaPanel({
   empleado: string;
   cajaUsuarioId: string;
   ultimaFactura: number;
+  ultimaFacturaCae?: number;
   esAdmin: boolean;
   proveedores: Proveedor[];
   pedidosProveedor: PedidoProveedor[];
@@ -672,6 +674,9 @@ export function CajaPanel({
         <p className={caja.meta}>
           Última factura: <span className={caja.metaFuerte}>{ultimaFactura || "—"}</span>
         </p>
+        <p className={caja.meta}>
+          Última FC con CAE: <span className={caja.metaFuerte}>{ultimaFacturaCae || "—"}</span>
+        </p>
         {vista === "venta" && (
           <>
             <button
@@ -1155,11 +1160,34 @@ export function CajaPanel({
             monto: r.monto,
           }))}
           pagos={pagosListado}
-          entradas={entradas.map((e) => ({
-            creadoEn: e.creadoEn,
-            productoId: e.productoId,
-            cantidad: e.cantidad,
-          }))}
+          entradas={[
+            ...comprobantes.flatMap((c) =>
+              c.lineas.map((l) => ({
+                creadoEn: c.creadoEn || `${c.fecha}T12:00:00-03:00`,
+                productoId: l.productoId,
+                cantidad: l.cantidad,
+              })),
+            ),
+            ...entradas
+              .filter((e) => {
+                const dia = e.creadoEn.slice(0, 10);
+                return !comprobantes.some(
+                  (c) =>
+                    (c.creadoEn || c.fecha).slice(0, 10) === dia &&
+                    c.lineas.some((l) => l.productoId === e.productoId && l.cantidad === e.cantidad),
+                );
+              })
+              .map((e) => ({
+                creadoEn: e.creadoEn,
+                productoId: e.productoId,
+                cantidad: e.cantidad,
+              })),
+            ...regularizaciones.map((r) => ({
+              creadoEn: r.creadoEn,
+              productoId: r.productoId,
+              cantidad: r.nuevo - (r.anterior ?? 0),
+            })),
+          ]}
           etiqueta={etiqueta}
           pending={pending}
           onVolver={() => setVista("inicio")}

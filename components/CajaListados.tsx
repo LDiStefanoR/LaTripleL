@@ -220,6 +220,7 @@ export function CajaListados({
         ))}
       </div>
 
+      {!estadistica && (
       <div className="mt-4 flex flex-wrap items-end gap-2">
         <label className="text-sm font-bold">
           Buscar
@@ -263,6 +264,7 @@ export function CajaListados({
           </>
         )}
       </div>
+      )}
 
       {estadistica ? (
         <>

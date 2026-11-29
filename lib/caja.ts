@@ -84,6 +84,10 @@ export async function ultimoNumeroVenta() {
   return ventas.reduce((max, v) => Math.max(max, v.numero || 0), 0);
 }
 
+export function ultimoNumeroConCae(ventas: { numero: number; fiscal?: { cae?: string } }[]) {
+  return ventas.reduce((max, v) => (v.fiscal?.cae ? Math.max(max, v.numero || 0) : max), 0);
+}
+
 export async function ventasDeCliente(datos: { clienteId: string; nombre: string }) {
   const nombre = datos.nombre.trim().toLowerCase();
   const ventas = await leerVentasCaja();

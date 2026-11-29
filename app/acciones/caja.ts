@@ -311,7 +311,7 @@ export async function devolverVenta(form: FormData): Promise<EstadoCaja> {
   const { notaCreditoDevolucion } = await import("@/lib/arca-caja");
   const ventaDev = await (await import("@/lib/caja")).buscarVentaCaja(String(form.get("ventaId") ?? ""));
   const ultima = ventaDev?.devoluciones?.at(-1);
-  if (ultima) {
+  if (ventaDev && ultima) {
     await notaCreditoDevolucion(ventaDev.id, ultima.id, String(form.get("documento") ?? ""));
   }
   revalidar();

@@ -4,7 +4,7 @@ import { leerAjustes } from "@/lib/ajustes";
 import { leerCuentas, listarCreditosPendientes, listarFichasAdmin } from "@/lib/cuentas";
 import { listarPedidos } from "@/lib/pedidos";
 import { contarAlertasAdmin } from "@/app/acciones/cuentas";
-import { leerVentasCaja, ultimoNumeroVenta, ventasDelDia } from "@/lib/caja";
+import { leerVentasCaja, ultimoNumeroConCae, ultimoNumeroVenta, ventasDelDia } from "@/lib/caja";
 import { resumenArcaOperativo } from "@/lib/arca-caja";
 import { leerRetirosCaja } from "@/lib/retiros-caja";
 import {
@@ -69,6 +69,7 @@ export default async function CajaPage({
       cajaUsuarioId={usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email))?.id ?? ""}
       esAdmin={sesion.rol === "admin"}
       ultimaFactura={ultima}
+      ultimaFacturaCae={ultimoNumeroConCae(historial)}
       ventas={ventas}
       historial={historial}
       rubros={rubros.map((r) => ({ clave: r.clave, etiqueta: r.etiqueta }))}

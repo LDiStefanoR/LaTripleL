@@ -16,9 +16,13 @@ export type SerieEstadistica = {
   puntos: PuntoEstadistica[];
   maxStockCosto: PuntoEstadistica | null;
   maxStockVenta: PuntoEstadistica | null;
+  minStockCosto: PuntoEstadistica | null;
   totalVentas: number;
+  stockHoyCosto: number;
+  stockHoyVenta: number;
 };
 
+/** Movimiento de unidades: positivo = entró mercadería ese día. */
 export type MovimientoStock = {
   creadoEn: string;
   productoId: string;
@@ -40,11 +44,8 @@ export function clavePeriodo(isoODia: string, grano: GranularidadEstadistica) {
 export function etiquetaPeriodo(clave: string) {
   if (/^\d{4}-\d{2}$/.test(clave)) {
     const [anio, mes] = clave.split("-");
-    const nombre = new Date(Number(anio), Number(mes) - 1, 1).toLocaleDateString("es-AR", {
-      month: "short",
-      year: "numeric",
-    });
-    return nombre.replace(".", "");
+    const meses = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+    return `${meses[Number(mes) - 1] ?? mes} ${anio}`;
   }
   const m = clave.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return clave;
@@ -57,6 +58,14 @@ function sumarDia(dia: string, dias: number) {
   return diaArgentina(d);
 }
 
+function periodoAnterior(clave: string, grano: GranularidadEstadistica) {
+  if (grano === "mes") {
+    const [anio, mes] = clave.split("-").map(Number);
+    return mes === 1 ? `${anio - 1}-12` : `${anio}-${String(mes - 1).padStart(2, "0")}`;
+  }
+  return sumarDia(clave, -1);
+}
+
 export function enumerarPeriodos(desde: string, hasta: string, grano: GranularidadEstadistica) {
   if (!desde || !hasta || desde > hasta) return [];
   const out: string[] = [];
@@ -66,8 +75,7 @@ export function enumerarPeriodos(desde: string, hasta: string, grano: Granularid
     while (cursor <= fin) {
       out.push(cursor);
       const [anio, mes] = cursor.split("-").map(Number);
-      const siguiente = mes === 12 ? `${anio + 1}-01` : `${anio}-${String(mes + 1).padStart(2, "0")}`;
-      cursor = siguiente;
+      cursor = mes === 12 ? `${anio + 1}-01` : `${anio}-${String(mes + 1).padStart(2, "0")}`;
       if (out.length > 60) break;
     }
     return out;
@@ -118,35 +126,44 @@ export function armarEstadisticas(datos: {
     if (esPrestamo(p.codigo, p.nombre)) continue;
     stock.set(p.id, typeof p.stock === "number" ? p.stock : 0);
   }
+  const hoyValor = valorar(stock, datos.productos);
 
-  type Evento = { clave: string; productoId: string; deltaAtras: number };
-  const eventos: Evento[] = [];
+  const porClave = new Map<string, Map<string, number>>();
+  const acumular = (clave: string, productoId: string, deltaAtras: number) => {
+    if (!productoId || !deltaAtras) return;
+    let fila = porClave.get(clave);
+    if (!fila) {
+      fila = new Map();
+      porClave.set(clave, fila);
+    }
+    fila.set(productoId, (fila.get(productoId) ?? 0) + deltaAtras);
+  };
+
   for (const venta of ventasOk) {
     const clave = clavePeriodo(venta.creadoEn, datos.grano);
     for (const linea of venta.lineas) {
-      if (!linea.productoId) continue;
-      eventos.push({ clave, productoId: linea.productoId, deltaAtras: linea.cantidad });
+      if (!linea.productoId || linea.descontoStock !== true) continue;
+      if (esPrestamo(linea.codigo, linea.nombre)) continue;
+      acumular(clave, linea.productoId, linea.cantidad);
     }
     for (const dev of venta.devoluciones ?? []) {
+      if (!dev.reponerStock) continue;
       const claveDev = clavePeriodo(dev.creadoEn, datos.grano);
       for (const linea of dev.lineas) {
         if (!linea.productoId) continue;
-        eventos.push({ clave: claveDev, productoId: linea.productoId, deltaAtras: -linea.cantidad });
+        acumular(claveDev, linea.productoId, -linea.cantidad);
       }
     }
   }
   for (const entrada of datos.entradas ?? []) {
-    eventos.push({
-      clave: clavePeriodo(entrada.creadoEn, datos.grano),
-      productoId: entrada.productoId,
-      deltaAtras: -entrada.cantidad,
-    });
+    acumular(clavePeriodo(entrada.creadoEn, datos.grano), entrada.productoId, -entrada.cantidad);
   }
 
   const aplicar = (clave: string) => {
-    for (const ev of eventos) {
-      if (ev.clave !== clave) continue;
-      stock.set(ev.productoId, (stock.get(ev.productoId) ?? 0) + ev.deltaAtras);
+    const fila = porClave.get(clave);
+    if (!fila) return;
+    for (const [productoId, delta] of fila) {
+      stock.set(productoId, (stock.get(productoId) ?? 0) + delta);
     }
   };
 
@@ -156,12 +173,7 @@ export function armarEstadisticas(datos: {
     let cursor = hoyClave;
     while (cursor > finClave) {
       aplicar(cursor);
-      if (datos.grano === "mes") {
-        const [anio, mes] = cursor.split("-").map(Number);
-        cursor = mes === 1 ? `${anio - 1}-12` : `${anio}-${String(mes - 1).padStart(2, "0")}`;
-      } else {
-        cursor = sumarDia(cursor, -1);
-      }
+      cursor = periodoAnterior(cursor, datos.grano);
     }
   }
 
@@ -185,15 +197,20 @@ export function armarEstadisticas(datos: {
 
   let maxStockCosto: PuntoEstadistica | null = null;
   let maxStockVenta: PuntoEstadistica | null = null;
+  let minStockCosto: PuntoEstadistica | null = null;
   for (const punto of puntos) {
     if (!maxStockCosto || punto.stockCosto > maxStockCosto.stockCosto) maxStockCosto = punto;
     if (!maxStockVenta || punto.stockVenta > maxStockVenta.stockVenta) maxStockVenta = punto;
+    if (!minStockCosto || punto.stockCosto < minStockCosto.stockCosto) minStockCosto = punto;
   }
 
   return {
     puntos,
     maxStockCosto,
     maxStockVenta,
+    minStockCosto,
     totalVentas: puntos.reduce((suma, p) => suma + p.ventas, 0),
+    stockHoyCosto: hoyValor.costo,
+    stockHoyVenta: hoyValor.venta,
   };
 }
