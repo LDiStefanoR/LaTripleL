@@ -6,8 +6,6 @@ import { resumenArcaOperativo } from "@/lib/arca-caja";
 import { guardarArcaConfig, type ArcaConfig } from "@/lib/arca-config";
 import { exigirPermisoCaja } from "@/lib/exigir-permiso";
 
-export const maxDuration = 60;
-
 export type EstadoArca = { error?: string; ok?: string; informe?: InformeArca } | null;
 
 function revalidar() {
