@@ -1155,6 +1155,11 @@ export function CajaPanel({
             monto: r.monto,
           }))}
           pagos={pagosListado}
+          entradas={entradas.map((e) => ({
+            creadoEn: e.creadoEn,
+            productoId: e.productoId,
+            cantidad: e.cantidad,
+          }))}
           etiqueta={etiqueta}
           pending={pending}
           onVolver={() => setVista("inicio")}

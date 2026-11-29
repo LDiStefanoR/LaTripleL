@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { CajaEstadisticas } from "@/components/CajaEstadisticas";
 import { CajaVentasDia } from "@/components/CajaVentasDia";
 import { caja } from "@/components/caja-estilo";
 import type { VentaCaja } from "@/lib/caja";
@@ -14,6 +15,7 @@ import {
   type RetiroListado,
   type TipoListado,
 } from "@/lib/listados";
+import type { MovimientoStock } from "@/lib/estadisticas";
 import { diaArgentina } from "@/lib/venta-texto";
 
 const GRUPOS: { titulo: string; tipos: { id: TipoListado; texto: string }[] }[] = [
@@ -90,6 +92,7 @@ export function CajaListados({
   comprobantes,
   retiros,
   pagos,
+  entradas,
   etiqueta,
   pending,
   onAnular,
@@ -101,6 +104,7 @@ export function CajaListados({
   comprobantes: ComprobanteListado[];
   retiros: RetiroListado[];
   pagos: PagoListado[];
+  entradas: MovimientoStock[];
   etiqueta: Record<string, string>;
   pending: boolean;
   onAnular: (id: string) => void;
@@ -120,7 +124,8 @@ export function CajaListados({
   const [hasta, setHasta] = useState(diaConMovimientos);
   const [q, setQ] = useState("");
   const [columna, setColumna] = useState<Record<string, string>>({});
-  const usaFechas = CON_FECHAS.has(tipo);
+  const [estadistica, setEstadistica] = useState(false);
+  const usaFechas = estadistica || CON_FECHAS.has(tipo);
   const filtro = {
     desde: usaFechas ? desde : "",
     hasta: usaFechas ? hasta : "",
@@ -157,12 +162,34 @@ export function CajaListados({
           <h2 className={caja.titulo}>Listados</h2>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={`/caja/listado?${params.toString()}`} className={caja.oscuro}>
-            Bajar PDF
-          </a>
-          <a href={`/caja/listado?${params.toString()}&formato=xlsx`} className={caja.boton}>
-            Bajar Excel
-          </a>
+          <button
+            type="button"
+            className={estadistica ? caja.primario : caja.boton}
+            onClick={() => {
+              setEstadistica((abierto) => {
+                const siguiente = !abierto;
+                if (siguiente && desde && hasta && desde === hasta) {
+                  const fin = new Date(`${hasta}T12:00:00-03:00`);
+                  const ini = new Date(fin);
+                  ini.setDate(ini.getDate() - 29);
+                  setDesde(ini.toISOString().slice(0, 10));
+                }
+                return siguiente;
+              });
+            }}
+          >
+            Estadística
+          </button>
+          {!estadistica && (
+            <>
+              <a href={`/caja/listado?${params.toString()}`} className={caja.oscuro}>
+                Bajar PDF
+              </a>
+              <a href={`/caja/listado?${params.toString()}&formato=xlsx`} className={caja.boton}>
+                Bajar Excel
+              </a>
+            </>
+          )}
           <button type="button" onClick={onVolver} className={caja.boton}>
             Volver
           </button>
@@ -181,6 +208,7 @@ export function CajaListados({
                   onClick={() => {
                     setTipo(opcion.id);
                     setColumna({});
+                    setEstadistica(false);
                   }}
                   className={`${caja.chip} ${tipo === opcion.id ? caja.chipActivo : caja.chipIdle}`}
                 >
@@ -236,6 +264,26 @@ export function CajaListados({
         )}
       </div>
 
+      {estadistica ? (
+        <>
+          <h3 className="mt-6 font-display text-2xl font-bold">Estadística</h3>
+          <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+            Ventas del período elegido y capital en stock (a costo y a precio de venta), para comparar picos entre días o meses.
+          </p>
+          <CajaEstadisticas
+            productos={productos}
+            ventas={ventas}
+            entradas={entradas}
+            desde={desde}
+            hasta={hasta}
+            onRango={(d, h) => {
+              setDesde(d);
+              setHasta(h);
+            }}
+          />
+        </>
+      ) : (
+        <>
       <h3 className="mt-6 font-display text-2xl font-bold">{tituloListado(tipo)}</h3>
       {tipo === "stock-actual" && (
         <p className="mt-1 max-w-3xl text-sm text-neutral-600">
@@ -350,6 +398,8 @@ export function CajaListados({
             <p className="px-3 py-6 text-sm font-semibold text-neutral-500">No hay datos con ese filtro.</p>
           )}
         </div>
+      )}
+        </>
       )}
     </section>
   );
