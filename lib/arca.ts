@@ -1,6 +1,7 @@
 /**
  * Factura electrónica ARCA / AFIP (WSAA + WSFEv1).
  */
+import https from "https";
 import forge from "node-forge";
 import { arcaListo, leerArcaConfig, type ArcaConfig } from "@/lib/arca-config";
 
@@ -78,18 +79,54 @@ function firmarCms(tra: string, certPem: string, keyPem: string): string {
   }
 }
 
-async function postSoap(url: string, body: string, soapAction: string): Promise<string> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "text/xml; charset=utf-8",
-      SOAPAction: soapAction,
-    },
-    body,
+function postSoap(url: string, body: string, soapAction: string): Promise<string> {
+  const destino = new URL(url);
+  const payload = Buffer.from(body, "utf8");
+    const action = soapAction ? `"${soapAction.replace(/"/g, "")}"` : '""';
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        protocol: "https:",
+        hostname: destino.hostname,
+        port: 443,
+        path: `${destino.pathname}${destino.search}`,
+        method: "POST",
+        family: 4,
+        servername: destino.hostname,
+        timeout: 25000,
+        headers: {
+          Host: destino.hostname,
+          "Content-Type": "text/xml; charset=utf-8",
+          "Content-Length": payload.length,
+          SOAPAction: action,
+          Accept: "text/xml",
+          "User-Agent": "LaTripleL-WSFEv1/1.3",
+        },
+      },
+      (res) => {
+        const partes: Buffer[] = [];
+        res.on("data", (chunk) => partes.push(chunk as Buffer));
+        res.on("end", () => {
+          const text = Buffer.concat(partes).toString("utf8");
+          if (!res.statusCode || res.statusCode >= 400) {
+            reject(new ArcaError(`ARCA respondió HTTP ${res.statusCode}.`));
+            return;
+          }
+          resolve(text);
+        });
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      reject(new ArcaError("ARCA no contestó a tiempo (25 s)."));
+    });
+    req.on("error", (err) => {
+      const extra = "code" in err && err.code ? ` (${String(err.code)})` : "";
+      reject(new ArcaError(`No se pudo conectar con ARCA: ${err.message}${extra}`));
+    });
+    req.write(payload);
+    req.end();
   });
-  const text = await res.text();
-  if (!res.ok) throw new ArcaError(`No se pudo conectar con ARCA (${res.status}).`);
-  return text;
 }
 
 function arNow() {
@@ -241,42 +278,224 @@ async function feDummy(ambiente: ArcaConfig["ambiente"]) {
   };
 }
 
-export async function probarArca() {
+export type ChequeoArca = {
+  id: string;
+  ok: boolean;
+  etiqueta: string;
+  detalle: string;
+};
+
+export type InformeArca = {
+  ok: boolean;
+  ambiente: string;
+  cuit: string;
+  puntoVenta: number;
+  emisionActiva: boolean;
+  chequeos: ChequeoArca[];
+};
+
+function cuitDelCertificado(cert: forge.pki.Certificate) {
+  const valores = cert.subject.attributes.map((a) => String(a.value ?? ""));
+  const texto = valores.join(" ");
+  const m = texto.match(/(\d{11})/) || texto.replace(/\D/g, " ").match(/(\d{11})/);
+  return m?.[1] ?? "";
+}
+
+function venceCertificado(cert: forge.pki.Certificate) {
+  const d = cert.validity.notAfter;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+function claveDelCertificado(certPem: string, keyPem: string) {
+  const cert = forge.pki.certificateFromPem(certPem);
+  const key = forge.pki.privateKeyFromPem(keyPem) as forge.pki.rsa.PrivateKey;
+  const pub = cert.publicKey as forge.pki.rsa.PublicKey;
+  return pub.n.toString(16) === key.n.toString(16);
+}
+
+export async function probarArca(): Promise<InformeArca> {
   const cfg = await leerArcaConfig();
   const ambiente = cfg.ambiente === "homo" ? "homologación" : "producción";
-  const dummy = await feDummy(cfg.ambiente);
-  const resultado: {
-    ok: true;
-    ambiente: string;
-    appserver: string;
-    dbserver: string;
-    authserver: string;
-    autenticado: boolean;
-    ultimo?: number;
-    tipo?: number;
-    puntoVenta?: number;
-    aviso?: string;
-  } = {
-    ok: true,
-    ambiente,
-    appserver: dummy.appserver,
-    dbserver: dummy.dbserver,
-    authserver: dummy.authserver,
-    autenticado: false,
-  };
-  if (!arcaListo(cfg)) {
-    resultado.aviso =
-      "AFIP/ARCA responde. Falta CUIT, certificado PEM y clave privada para autenticar el punto de venta.";
-    return resultado;
+  const chequeos: ChequeoArca[] = [];
+  const push = (c: ChequeoArca) => chequeos.push(c);
+
+  push({
+    id: "cuit",
+    ok: cfg.cuit.length === 11,
+    etiqueta: "CUIT del facturador",
+    detalle: cfg.cuit.length === 11 ? `CUIT ${cfg.cuit}` : "Falta el CUIT de 11 dígitos.",
+  });
+  push({
+    id: "pv",
+    ok: cfg.puntoVenta >= 1,
+    etiqueta: "Punto de venta",
+    detalle: `Punto de venta ${String(cfg.puntoVenta).padStart(5, "0")} · ${cfg.condicion === "monotributo" ? "Factura C" : "Factura B"}`,
+  });
+  push({
+    id: "emision",
+    ok: cfg.emisionActiva,
+    etiqueta: "Pedir CAE al cerrar",
+    detalle: cfg.emisionActiva ? "Activo: cada ticket pide CAE." : "Apagado: los tickets se guardan sin consultar ARCA.",
+  });
+
+  let cert: forge.pki.Certificate | null = null;
+  if (cfg.cert.includes("BEGIN CERTIFICATE")) {
+    try {
+      cert = forge.pki.certificateFromPem(cfg.cert);
+      const vence = cert.validity.notAfter;
+      const vigente = vence.getTime() > Date.now();
+      const cuitCert = cuitDelCertificado(cert);
+      push({
+        id: "cert",
+        ok: vigente,
+        etiqueta: "Certificado digital",
+        detalle: vigente
+          ? `Vigente hasta ${venceCertificado(cert)}${cuitCert ? ` · CUIT del certificado ${cuitCert}` : ""}`
+          : `Venció el ${venceCertificado(cert)}. Hay que renovarlo en ARCA.`,
+      });
+      if (cuitCert && cfg.cuit.length === 11) {
+        push({
+          id: "cuit-cert",
+          ok: cuitCert === cfg.cuit,
+          etiqueta: "CUIT = certificado",
+          detalle:
+            cuitCert === cfg.cuit
+              ? "El CUIT cargado coincide con el del certificado."
+              : `El certificado es de ${cuitCert} y en caja figura ${cfg.cuit}.`,
+        });
+      }
+    } catch {
+      push({
+        id: "cert",
+        ok: false,
+        etiqueta: "Certificado digital",
+        detalle: "El PEM del certificado no se pudo leer.",
+      });
+    }
+  } else {
+    push({
+      id: "cert",
+      ok: false,
+      etiqueta: "Certificado digital",
+      detalle: "No hay certificado PEM cargado.",
+    });
   }
-  await login(cfg);
-  resultado.autenticado = true;
+
+  if (cfg.key.includes("PRIVATE KEY")) {
+    try {
+      const coincide = cert ? claveDelCertificado(cfg.cert, cfg.key) : true;
+      push({
+        id: "clave",
+        ok: coincide,
+        etiqueta: "Clave privada",
+        detalle: coincide
+          ? "La clave privada corresponde al certificado."
+          : "La clave privada no es la del certificado cargado.",
+      });
+    } catch {
+      push({
+        id: "clave",
+        ok: false,
+        etiqueta: "Clave privada",
+        detalle: "La clave privada PEM no se pudo leer.",
+      });
+    }
+  } else {
+    push({
+      id: "clave",
+      ok: false,
+      etiqueta: "Clave privada",
+      detalle: "No hay clave privada PEM cargada.",
+    });
+  }
+
+  try {
+    const dummy = await feDummy(cfg.ambiente);
+    const servers = [dummy.appserver, dummy.dbserver, dummy.authserver].map((s) => s.toUpperCase());
+    const ok = servers.every((s) => s === "OK" || s === "OK.");
+    push({
+      id: "dummy",
+      ok,
+      etiqueta: `ARCA WSFEv1 (${ambiente})`,
+      detalle: `App ${dummy.appserver} · Base ${dummy.dbserver} · Auth ${dummy.authserver}`,
+    });
+  } catch (e) {
+    push({
+      id: "dummy",
+      ok: false,
+      etiqueta: `ARCA WSFEv1 (${ambiente})`,
+      detalle: e instanceof Error ? e.message : "Sin respuesta de ARCA.",
+    });
+    return { ok: false, ambiente, cuit: cfg.cuit, puntoVenta: cfg.puntoVenta, emisionActiva: cfg.emisionActiva, chequeos };
+  }
+
+  if (!arcaListo(cfg)) {
+    push({
+      id: "wsaa",
+      ok: false,
+      etiqueta: "Autenticación WSAA",
+      detalle: "Falta CUIT, certificado y clave para entrar como facturador.",
+    });
+    return { ok: false, ambiente, cuit: cfg.cuit, puntoVenta: cfg.puntoVenta, emisionActiva: cfg.emisionActiva, chequeos };
+  }
+
+  try {
+    await login(cfg);
+    push({
+      id: "wsaa",
+      ok: true,
+      etiqueta: "Autenticación WSAA",
+      detalle: `ARCA reconoció el certificado del CUIT ${cfg.cuit} para el servicio wsfe.`,
+    });
+  } catch (e) {
+    push({
+      id: "wsaa",
+      ok: false,
+      etiqueta: "Autenticación WSAA",
+      detalle: e instanceof Error ? e.message : "ARCA rechazó el certificado.",
+    });
+    return { ok: false, ambiente, cuit: cfg.cuit, puntoVenta: cfg.puntoVenta, emisionActiva: cfg.emisionActiva, chequeos };
+  }
+
   const cbte = CBTE[tipoFactura(cfg)];
-  const nro = await ultimo(cfg, cbte);
-  resultado.ultimo = nro;
-  resultado.tipo = cbte;
-  resultado.puntoVenta = cfg.puntoVenta;
-  return resultado;
+  try {
+    const nro = await ultimo(cfg, cbte);
+    push({
+      id: "ultimo",
+      ok: true,
+      etiqueta: "Facturador / último comprobante",
+      detalle: `Tipo ${cbte} en punto ${cfg.puntoVenta}: último autorizado ${nro}. El próximo será ${nro + 1}.`,
+    });
+  } catch (e) {
+    push({
+      id: "ultimo",
+      ok: false,
+      etiqueta: "Facturador / último comprobante",
+      detalle: e instanceof Error ? e.message : "No se pudo leer el punto de venta.",
+    });
+  }
+
+  try {
+    const xml = await wsfe(cfg, "", "FEParamGetPtosVenta");
+    const nros = texts(xml, "Nro").filter(Boolean);
+    if (nros.length) {
+      const hay = nros.includes(String(cfg.puntoVenta));
+      push({
+        id: "ptos",
+        ok: hay,
+        etiqueta: "Puntos de venta en ARCA",
+        detalle: hay
+          ? `El punto ${cfg.puntoVenta} está habilitado (${nros.join(", ")}).`
+          : `ARCA tiene los puntos ${nros.join(", ")}. El ${cfg.puntoVenta} no figura.`,
+      });
+    }
+  } catch {
+    /* opcional */
+  }
+
+  const ok = chequeos.filter((c) => c.id !== "emision").every((c) => c.ok);
+  return { ok, ambiente, cuit: cfg.cuit, puntoVenta: cfg.puntoVenta, emisionActiva: cfg.emisionActiva, chequeos };
 }
 
 export async function emitirCae(opts: {

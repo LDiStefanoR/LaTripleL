@@ -1,12 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { probarArca } from "@/lib/arca";
+import { probarArca, type InformeArca } from "@/lib/arca";
 import { resumenArcaOperativo } from "@/lib/arca-caja";
 import { guardarArcaConfig, type ArcaConfig } from "@/lib/arca-config";
 import { exigirPermisoCaja } from "@/lib/exigir-permiso";
 
-export type EstadoArca = { error?: string; ok?: string } | null;
+export const maxDuration = 60;
+
+export type EstadoArca = { error?: string; ok?: string; informe?: InformeArca } | null;
 
 function revalidar() {
   revalidatePath("/caja");
@@ -49,15 +51,19 @@ export async function probarArcaCaja(): Promise<EstadoArca> {
   const sesion = await exigirPermisoCaja("mantenimiento");
   if (!sesion) return { error: "No tenés permiso." };
   try {
-    const r = await probarArca();
-    const base = `Conectó con AFIP/ARCA (${r.ambiente}). App ${r.appserver} · DB ${r.dbserver} · Auth ${r.authserver}.`;
-    if (r.aviso) return { ok: `${base} ${r.aviso}` };
-    if (r.autenticado) {
-      return {
-        ok: `${base} Certificado autenticado. Último comprobante tipo ${r.tipo} en punto de venta ${r.puntoVenta}: ${r.ultimo}.`,
-      };
+    const informe = await probarArca();
+    const red = informe.chequeos.find((c) => c.id === "dummy");
+    if (informe.ok) {
+      return { ok: `Conexión ARCA lista (${informe.ambiente}). CUIT ${informe.cuit || "—"} · punto ${informe.puntoVenta}.`, informe };
     }
-    return { ok: base };
+    if (red && !red.ok) {
+      return { error: red.detalle, informe };
+    }
+    const primero = informe.chequeos.find((c) => !c.ok && c.id !== "emision");
+    return {
+      error: primero?.detalle ?? "Hay puntos de ARCA que hay que completar.",
+      informe,
+    };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "No se pudo comprobar la conexión a AFIP." };
   }

@@ -26,6 +26,8 @@ import { getSesion } from "@/lib/sesion";
 import { listarUsuarios, normalizarEmail, sinPassword } from "@/lib/usuarios";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "gru1";
+export const maxDuration = 60;
 
 export default async function CajaPage({
   searchParams,

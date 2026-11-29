@@ -33,6 +33,9 @@ const siteTitle = `${BRAND_NAME} | Minimarket online en Rosario`;
 const siteDescription =
   "Minimarket de Rosario con pedido online. Envío a todo Rosario, promociones y precios más bajos que en el supermercado. Garay 1005.";
 
+export const preferredRegion = "gru1";
+export const maxDuration = 60;
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,

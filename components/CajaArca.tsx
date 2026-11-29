@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { guardarArcaCaja, probarArcaCaja } from "@/app/acciones/arca";
+import { guardarArcaCaja, probarArcaCaja, type EstadoArca } from "@/app/acciones/arca";
 import { caja } from "@/components/caja-estilo";
 import { formatoPesos } from "@/lib/format";
 import type { ArcaConfig } from "@/lib/arca-config";
@@ -38,11 +38,11 @@ export function CajaArca({
   onVolver: () => void;
 }) {
   const [pending, start] = useTransition();
-  const [aviso, setAviso] = useState<{ ok?: string; error?: string } | null>(null);
+  const [aviso, setAviso] = useState<EstadoArca>(null);
   const cfg = resumen.cfg;
   const [emision, setEmision] = useState(cfg.emisionActiva);
 
-  function enviar(tarea: () => Promise<{ ok?: string; error?: string } | null>) {
+  function enviar(tarea: () => Promise<EstadoArca>) {
     setAviso(null);
     start(async () => setAviso((await tarea()) ?? null));
   }
@@ -83,6 +83,23 @@ export function CajaArca({
         <p className="mt-3 rounded border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-900">
           {aviso.ok}
         </p>
+      )}
+      {aviso?.informe && (
+        <ul className="mt-4 space-y-2">
+          {aviso.informe.chequeos.map((item) => (
+            <li
+              key={item.id}
+              className={`rounded-2xl border px-3 py-2 text-sm ${
+                item.ok ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-amber-200 bg-amber-50 text-amber-950"
+              }`}
+            >
+              <p className="font-bold">
+                {item.ok ? "*" : "!"} {item.etiqueta}
+              </p>
+              <p className="mt-0.5 text-xs font-semibold opacity-80">{item.detalle}</p>
+            </li>
+          ))}
+        </ul>
       )}
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
