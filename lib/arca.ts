@@ -25,6 +25,40 @@ export const CBTE = {
   nc_c: 13,
 } as const;
 
+/** Códigos ARCA de condición frente al IVA del receptor (RG 5616 / WSFEv1 4.8). */
+export const IVA_RECEPTOR = {
+  ri: 1,
+  exento: 4,
+  consumidorFinal: 5,
+  monotributo: 6,
+  noCategorizado: 7,
+} as const;
+
+export function letraDeCbte(cbte: number) {
+  if (cbte === 1 || cbte === 3) return "A";
+  if (cbte === 6 || cbte === 8) return "B";
+  return "C";
+}
+
+/** Obligatorio desde el 1/12/2026. Sin este campo ARCA rechaza el CAE (error 10246). */
+export function codigoIvaReceptor(cbte: number, documento = "") {
+  const letra = letraDeCbte(cbte);
+  const cuit = String(documento).replace(/\D/g, "").length === 11;
+  if (letra === "A") return IVA_RECEPTOR.ri;
+  if (!cuit) return IVA_RECEPTOR.consumidorFinal;
+  if (letra === "B") return IVA_RECEPTOR.noCategorizado;
+  return IVA_RECEPTOR.monotributo;
+}
+
+export function etiquetaIvaReceptor(codigo: number) {
+  if (codigo === 1) return "IVA Responsable Inscripto";
+  if (codigo === 4) return "IVA Sujeto Exento";
+  if (codigo === 5) return "Consumidor Final";
+  if (codigo === 6) return "Responsable Monotributo";
+  if (codigo === 7) return "Sujeto No Categorizado";
+  return `Condición IVA ${codigo}`;
+}
+
 type TokenCache = { token: string; sign: string; vence: number };
 const TOKEN: Record<string, TokenCache> = {};
 
@@ -266,6 +300,7 @@ export type ResultadoCae = {
   numeroTxt: string;
   puntoVenta: number;
   tipoAfip: number;
+  condicionIvaReceptor: number;
 };
 
 async function feDummy(ambiente: ArcaConfig["ambiente"]) {
@@ -509,10 +544,12 @@ export async function emitirCae(opts: {
   cbte: number;
   total: number;
   doc?: string;
+  condicionIvaReceptor?: number;
   asociados?: { tipo: number; pto: number; nro: number }[];
 }): Promise<ResultadoCae> {
   const cfg = await leerArcaConfig();
   const doc = String(opts.doc ?? "").replace(/\D/g, "");
+  const ivaReceptor = opts.condicionIvaReceptor ?? codigoIvaReceptor(opts.cbte, doc);
   if (opts.cbte === 1 && doc.length !== 11) {
     throw new ArcaError("La factura A necesita el CUIT del cliente.");
   }
@@ -569,6 +606,7 @@ export async function emitirCae(opts: {
     "<ar:ImpTrib>0</ar:ImpTrib>" +
     "<ar:MonId>PES</ar:MonId>" +
     "<ar:MonCotiz>1</ar:MonCotiz>" +
+    `<ar:CondicionIVAReceptorId>${ivaReceptor}</ar:CondicionIVAReceptorId>` +
     `${asocXml}` +
     `${ivaXml}` +
     "</ar:FECAEDetRequest></ar:FeDetReq></ar:FeCAEReq>";
@@ -588,5 +626,6 @@ export async function emitirCae(opts: {
     numeroTxt: `${String(cfg.puntoVenta).padStart(5, "0")}-${String(nro).padStart(8, "0")}`,
     puntoVenta: cfg.puntoVenta,
     tipoAfip: opts.cbte,
+    condicionIvaReceptor: ivaReceptor,
   };
 }

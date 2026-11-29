@@ -29,6 +29,7 @@ export type FiscalCaja = {
   cae?: string;
   caeVto?: string;
   error?: string;
+  condicionIvaReceptor?: number;
 };
 
 export type DevolucionCaja = {

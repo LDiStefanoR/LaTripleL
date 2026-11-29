@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { etiquetaIvaReceptor } from "@/lib/arca";
 import { leerArcaConfig } from "@/lib/arca-config";
 import type { VentaCaja } from "@/lib/caja";
 import {
@@ -133,6 +134,7 @@ export async function armarFacturaA4(venta: VentaCaja) {
       const bloqueDer = [
         clienteAsignado ? `Cliente: ${receptor.nombre}` : "Cliente: Consumidor final",
         receptor.documento ? `Documento: ${receptor.documento}` : clienteAsignado ? "Documento: —" : "Documento: Consumidor final",
+        `IVA receptor: ${etiquetaIvaReceptor(fiscal?.condicionIvaReceptor ?? 5)}`,
         local.horarios ? `Horario: ${local.horarios}` : "",
       ].filter(Boolean);
       const y0 = y;
@@ -281,6 +283,7 @@ export async function armarTicket(venta: VentaCaja) {
         `Empleado: ${venta.empleado}`,
         clienteAsignado ? `Cliente: ${receptor.nombre}` : "Cliente: Consumidor final",
         receptor.documento ? `Doc: ${receptor.documento}` : "",
+        `IVA receptor: ${etiquetaIvaReceptor(fiscal?.condicionIvaReceptor ?? 5)}`,
         `Pago: ${etiquetaFormaPago(venta.formaPago)}`,
       ].filter(Boolean);
       for (const fila of filas) {

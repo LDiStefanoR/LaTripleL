@@ -89,6 +89,7 @@ export async function facturarVentaCaja(ventaId: string, documento = "") {
       numeroTxt: cae.numeroTxt,
       cae: cae.cae,
       caeVto: cae.caeVto,
+      condicionIvaReceptor: cae.condicionIvaReceptor,
     };
   } catch (e) {
     venta.fiscal = omitido("error", e instanceof ArcaError ? e.message : "No se pudo pedir el CAE.");
@@ -135,6 +136,7 @@ export async function notaCreditoDevolucion(ventaId: string, devolucionId: strin
       numeroTxt: cae.numeroTxt,
       cae: cae.cae,
       caeVto: cae.caeVto,
+      condicionIvaReceptor: cae.condicionIvaReceptor,
     };
   } catch (e) {
     devolucion.fiscal = omitido("error", e instanceof ArcaError ? e.message : "No se pudo emitir la nota de crédito.");
