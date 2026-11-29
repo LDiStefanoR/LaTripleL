@@ -10,6 +10,7 @@ import {
   type ComprobanteListado,
   type DeudaListado,
   type ProductoListado,
+  type PagoListado,
   type RetiroListado,
   type TipoListado,
 } from "@/lib/listados";
@@ -29,7 +30,11 @@ const GRUPOS: { titulo: string; tipos: { id: TipoListado; texto: string }[] }[] 
   {
     titulo: "Ventas",
     tipos: [
+      { id: "caja-dia", texto: "Caja del día" },
       { id: "ventas", texto: "Ventas" },
+      { id: "cobros-deuda", texto: "Cobros de deudas" },
+      { id: "deudas-nuevas", texto: "Deudas nuevas" },
+      { id: "ventas-empleado", texto: "Por empleado" },
       { id: "costo-ventas", texto: "Costo de productos" },
       { id: "ganancia", texto: "Ganancia" },
     ],
@@ -50,10 +55,22 @@ const GRUPOS: { titulo: string; tipos: { id: TipoListado; texto: string }[] }[] 
       { id: "morosidad", texto: "Alta morosidad" },
     ],
   },
+  {
+    titulo: "ARCA",
+    tipos: [
+      { id: "comprobantes-arca", texto: "Con CAE" },
+      { id: "tickets-sin-cae", texto: "Sin CAE" },
+      { id: "notas-credito", texto: "Notas de crédito" },
+    ],
+  },
 ];
 
 const CON_FECHAS = new Set<TipoListado>([
+  "caja-dia",
   "ventas",
+  "cobros-deuda",
+  "deudas-nuevas",
+  "ventas-empleado",
   "costo-ventas",
   "ganancia",
   "mas-vendidos",
@@ -61,6 +78,9 @@ const CON_FECHAS = new Set<TipoListado>([
   "mejores-clientes",
   "compras-proveedor",
   "salidas-caja",
+  "comprobantes-arca",
+  "tickets-sin-cae",
+  "notas-credito",
 ]);
 
 export function CajaListados({
@@ -69,6 +89,7 @@ export function CajaListados({
   deudas,
   comprobantes,
   retiros,
+  pagos,
   etiqueta,
   pending,
   onAnular,
@@ -79,16 +100,26 @@ export function CajaListados({
   deudas: DeudaListado[];
   comprobantes: ComprobanteListado[];
   retiros: RetiroListado[];
+  pagos: PagoListado[];
   etiqueta: Record<string, string>;
   pending: boolean;
   onAnular: (id: string) => void;
   onVolver: () => void;
 }) {
   const hoy = diaArgentina();
-  const [tipo, setTipo] = useState<TipoListado>("ventas");
-  const [desde, setDesde] = useState(hoy);
-  const [hasta, setHasta] = useState(hoy);
+  const diaConMovimientos = useMemo(() => {
+    const hayHoy = ventas.some((v) => !v.anulada && diaArgentina(new Date(v.creadoEn)) === hoy);
+    if (hayHoy) return hoy;
+    const ultima = ventas
+      .filter((v) => !v.anulada)
+      .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn))[0];
+    return ultima ? diaArgentina(new Date(ultima.creadoEn)) : hoy;
+  }, [ventas, hoy]);
+  const [tipo, setTipo] = useState<TipoListado>("caja-dia");
+  const [desde, setDesde] = useState(diaConMovimientos);
+  const [hasta, setHasta] = useState(diaConMovimientos);
   const [q, setQ] = useState("");
+  const [columna, setColumna] = useState<Record<string, string>>({});
   const usaFechas = CON_FECHAS.has(tipo);
   const filtro = {
     desde: usaFechas ? desde : "",
@@ -96,8 +127,8 @@ export function CajaListados({
     q,
   };
   const tabla = useMemo(
-    () => armarListado(tipo, { productos, ventas, deudas, etiqueta, comprobantes, retiros }, filtro),
-    [tipo, productos, ventas, deudas, etiqueta, comprobantes, retiros, filtro.desde, filtro.hasta, filtro.q],
+    () => armarListado(tipo, { productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos }, filtro),
+    [tipo, productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, filtro.desde, filtro.hasta, filtro.q],
   );
   const ventasVisibles = useMemo(() => {
     if (tipo !== "ventas") return [];
@@ -147,7 +178,10 @@ export function CajaListados({
                 <button
                   key={opcion.id}
                   type="button"
-                  onClick={() => setTipo(opcion.id)}
+                  onClick={() => {
+                    setTipo(opcion.id);
+                    setColumna({});
+                  }}
                   className={`${caja.chip} ${tipo === opcion.id ? caja.chipActivo : caja.chipIdle}`}
                 >
                   {opcion.texto}
@@ -203,6 +237,11 @@ export function CajaListados({
       </div>
 
       <h3 className="mt-6 font-display text-2xl font-bold">{tituloListado(tipo)}</h3>
+      {tipo === "stock-actual" && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Al final está la valoración del stock: a costo de compra y a precio de venta. No cuenta stock cero ni negativo, ni los préstamos de efectivo.
+        </p>
+      )}
       {tipo === "valor-stock" && (
         <p className="mt-1 max-w-3xl text-sm text-neutral-600">
           Suma el stock por el último costo y por el precio de venta. El total de abajo es el dinero inmovilizado en mercadería.
@@ -218,9 +257,34 @@ export function CajaListados({
           Retiros de efectivo registrados en la caja, por ejemplo pagos a proveedores o gastos.
         </p>
       )}
+      {(tipo === "comprobantes-arca" || tipo === "tickets-sin-cae" || tipo === "notas-credito") && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Filtrá por columna como en Excel. Con CAE son los autorizados por ARCA. Sin CAE son tickets internos (emisión apagada, tope o error). Las devoluciones equivalen a nota de crédito.
+        </p>
+      )}
+      {tipo === "caja-dia" && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Resumen tipo TPV: ventas cobradas, deudas nuevas, cobros de facturas anteriores y ganancia de mercadería (venta menos costo). Los préstamos de efectivo (1g / 1g2) no entran.
+        </p>
+      )}
+      {tipo === "cobros-deuda" && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Plata que ya se debía y se cobró en el período. No es venta nueva: es cancelación de deuda.
+        </p>
+      )}
+      {tipo === "deudas-nuevas" && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Ventas del período que quedaron como venta no cobrada / cuenta corriente.
+        </p>
+      )}
+      {tipo === "ventas-empleado" && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Totales por cajero. La columna Deuda es fiado, no dinero que entró. El mixto se parte en efectivo y transferencia.
+        </p>
+      )}
       {(tipo === "costo-ventas" || tipo === "ganancia") && (
         <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-          El costo es el último cargado en cada producto. La ganancia es la venta menos ese costo. No incluye los listados de clientes.
+          El costo es el último cargado en cada producto. La ganancia de mercadería es venta menos ese costo, aunque la venta haya quedado de fiado.
         </p>
       )}
       <p className="mt-1 text-sm font-semibold text-neutral-500">{tabla.filas.length} filas</p>
@@ -234,15 +298,44 @@ export function CajaListados({
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead className="bg-neutral-100 text-xs uppercase">
               <tr>
-                {tabla.columnas.map((columna) => (
-                  <th key={columna} className="px-2 py-2">
-                    {columna}
+                {tabla.columnas.map((nombre) => (
+                  <th key={nombre} className="px-2 py-2">
+                    {nombre}
                   </th>
                 ))}
               </tr>
+              <tr>
+                {tabla.columnas.map((nombre, i) => {
+                  const valores = [...new Set(tabla.filas.map((fila) => fila[i]).filter((v) => v && v !== "—"))].slice(0, 40);
+                  return (
+                    <th key={`f-${nombre}`} className="px-1 pb-2">
+                      <input
+                        list={`col-${tipo}-${i}`}
+                        value={columna[nombre] ?? ""}
+                        onChange={(e) => setColumna((prev) => ({ ...prev, [nombre]: e.target.value }))}
+                        placeholder="Filtrar…"
+                        className="w-full rounded border border-neutral-300 bg-white px-1 py-1 text-xs font-semibold normal-case"
+                      />
+                      <datalist id={`col-${tipo}-${i}`}>
+                        {valores.map((valor) => (
+                          <option key={valor} value={valor} />
+                        ))}
+                      </datalist>
+                    </th>
+                  );
+                })}
+              </tr>
             </thead>
             <tbody>
-              {tabla.filas.map((fila, indice) => (
+              {tabla.filas
+                .filter((fila) =>
+                  tabla.columnas.every((nombre, i) => {
+                    const buscado = (columna[nombre] ?? "").trim().toLowerCase();
+                    if (!buscado) return true;
+                    return String(fila[i] ?? "").toLowerCase().includes(buscado);
+                  }),
+                )
+                .map((fila, indice) => (
                 <tr key={`${tipo}-${indice}`} className="border-t border-neutral-200">
                   {fila.map((celda, i) => (
                     <td key={`${indice}-${i}`} className="px-2 py-2">

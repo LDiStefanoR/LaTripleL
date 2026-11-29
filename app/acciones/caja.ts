@@ -27,6 +27,13 @@ export type EstadoCaja = {
   ok?: string;
   ventaId?: string;
   numero?: number;
+  fiscal?: {
+    estado?: string;
+    cae?: string;
+    caeVto?: string;
+    numeroTxt?: string;
+    error?: string;
+  };
 } | null;
 
 function revalidar() {
@@ -51,11 +58,18 @@ async function exigirCaja() {
 }
 
 async function empleadoDeTurno(form: FormData) {
-  const id = String(form.get("empleadoId") ?? "").trim();
-  if (!id) return { error: "Confirmá qué empleado está usando la caja." as const };
+  const sesion = await getSesion();
+  if (!sesion || !puedeCobrar(sesion.rol)) {
+    return { error: "Solo caja o administración pueden usar este puesto." as const };
+  }
   const usuarios = await listarUsuarios();
-  const elegido = usuarios.find((u) => u.id === id && (u.rol === "caja" || u.rol === "admin"));
-  if (!elegido) return { error: "Ese empleado no puede usar la caja." as const };
+  const id = String(form.get("empleadoId") ?? "").trim();
+  const porId = usuarios.find((u) => u.id === id && (u.rol === "caja" || u.rol === "admin"));
+  const porSesion = usuarios.find(
+    (u) => normalizarEmail(u.email) === normalizarEmail(sesion.email) && (u.rol === "caja" || u.rol === "admin"),
+  );
+  const elegido = porSesion ?? porId;
+  if (!elegido) return { error: "Tu cuenta no está habilitada como empleado de caja." as const };
   return {
     empleado: nombreVisible({ nombre: elegido.nombre, apellido: elegido.perfil?.apellido }),
     empleadoEmail: elegido.email,
@@ -152,12 +166,30 @@ export async function cobrarVenta(form: FormData): Promise<EstadoCaja> {
     lineas,
   });
   if ("error" in resultado) return { error: resultado.error };
+  const { facturarVentaCaja } = await import("@/lib/arca-caja");
+  await facturarVentaCaja(resultado.venta.id, String(form.get("documento") ?? ""));
+  const { buscarVentaCaja } = await import("@/lib/caja");
+  const fiscal = (await buscarVentaCaja(resultado.venta.id))?.fiscal;
   const avisoWeb = await cerrarPedidoWeb(form);
   revalidar();
+  const arcaTxt = fiscal?.cae
+    ? ` CAE ${fiscal.cae} · ${fiscal.numeroTxt}.`
+    : fiscal?.error
+      ? ` Ticket interno: ${fiscal.error}`
+      : "";
   return {
-    ok: `Factura ${resultado.venta.numero} lista. Total $${resultado.venta.total.toLocaleString("es-AR")}.${avisoWeb}`,
+    ok: `Factura ${resultado.venta.numero} lista. Total $${resultado.venta.total.toLocaleString("es-AR")}.${arcaTxt}${avisoWeb}`,
     ventaId: resultado.venta.id,
     numero: resultado.venta.numero,
+    fiscal: fiscal
+      ? {
+          estado: fiscal.estado,
+          cae: fiscal.cae,
+          caeVto: fiscal.caeVto,
+          numeroTxt: fiscal.numeroTxt,
+          error: fiscal.error,
+        }
+      : undefined,
   };
 }
 
@@ -183,6 +215,8 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
     lineas,
   });
   if ("error" in resultado) return { error: resultado.error };
+  const { facturarVentaCaja } = await import("@/lib/arca-caja");
+  await facturarVentaCaja(resultado.venta.id, String(form.get("documento") ?? ""));
 
   const cuentas = await leerCuentas();
   const emailNorm = normalizarEmail(email);
@@ -228,10 +262,21 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
   }
   const avisoWeb = await cerrarPedidoWeb(form);
   revalidar();
+  const { buscarVentaCaja } = await import("@/lib/caja");
+  const fiscal = (await buscarVentaCaja(resultado.venta.id))?.fiscal;
   return {
     ok: `Factura ${resultado.venta.numero} quedó como deuda de ${nombre || email}.${avisoWeb}`,
     ventaId: resultado.venta.id,
     numero: resultado.venta.numero,
+    fiscal: fiscal
+      ? {
+          estado: fiscal.estado,
+          cae: fiscal.cae,
+          caeVto: fiscal.caeVto,
+          numeroTxt: fiscal.numeroTxt,
+          error: fiscal.error,
+        }
+      : undefined,
   };
 }
 
@@ -263,6 +308,12 @@ export async function devolverVenta(form: FormData): Promise<EstadoCaja> {
     items,
   });
   if ("error" in resultado) return { error: resultado.error };
+  const { notaCreditoDevolucion } = await import("@/lib/arca-caja");
+  const ventaDev = await (await import("@/lib/caja")).buscarVentaCaja(String(form.get("ventaId") ?? ""));
+  const ultima = ventaDev?.devoluciones?.at(-1);
+  if (ultima) {
+    await notaCreditoDevolucion(ventaDev.id, ultima.id, String(form.get("documento") ?? ""));
+  }
   revalidar();
   const stockTxt = resultado.reponerStock
     ? "y se repuso el stock"

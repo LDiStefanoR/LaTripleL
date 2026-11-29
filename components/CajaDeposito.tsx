@@ -30,6 +30,7 @@ import {
   type EstadoDeposito,
 } from "@/app/acciones/deposito";
 import { guardarDatosLocal, leerDatosLocal } from "@/app/acciones/local";
+import { CajaArca, type ResumenArcaVista } from "@/components/CajaArca";
 import { DEMORA_ENTREGA_BASE, type DatosLocal } from "@/lib/datos-local";
 import { AdminImagesForm } from "@/components/AdminImagesForm";
 import { caja } from "@/components/caja-estilo";
@@ -102,7 +103,7 @@ export type DeudaCaja = {
 };
 
 type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "inventario";
-type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local";
+type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local" | "arca";
 type ModoDeposito = "stock" | "mantenimiento" | "clientes" | "productos";
 
 const BOTON = caja.botonAlto;
@@ -131,6 +132,7 @@ export function CajaDeposito({
   envio,
   ajustePorSeccion,
   mediosPago,
+  arca,
   onSalir,
 }: {
   modo: ModoDeposito;
@@ -155,6 +157,7 @@ export function CajaDeposito({
   envio: EscalaEnvio;
   ajustePorSeccion: Record<string, number>;
   mediosPago: MedioPago[];
+  arca?: ResumenArcaVista | null;
   onSalir: () => void;
 }) {
   const router = useRouter();
@@ -331,6 +334,9 @@ export function CajaDeposito({
               Envío a domicilio
             </button>
           )}
+          <button type="button" className={BOTON} onClick={() => setMant("arca")}>
+            ARCA
+          </button>
         </div>
         <button type="button" className={`${BOTON} mt-8`} onClick={onSalir}>
           Salir
@@ -341,6 +347,22 @@ export function CajaDeposito({
 
   if (mant === "envio") {
     return <EnvioDomicilio escala={envio} onVolver={() => setMant("menu")} />;
+  }
+
+  if (mant === "arca") {
+    if (!arca) {
+      return (
+        <section className="mx-auto max-w-3xl px-4 py-6">
+          <p className={caja.kicker}>Mantenimiento</p>
+          <h2 className="font-display text-3xl font-bold">ARCA</h2>
+          <p className="mt-3 text-sm">No se pudo leer la configuración.</p>
+          <button type="button" className={`${BOTON} mt-6`} onClick={() => setMant("menu")}>
+            Volver
+          </button>
+        </section>
+      );
+    }
+    return <CajaArca resumen={arca} esAdmin={esAdmin} onVolver={() => setMant("menu")} />;
   }
 
   if (mant === "catalogo") {

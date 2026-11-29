@@ -47,5 +47,13 @@
   {
     "clave": "VARIOS",
     "etiqueta": "Varios"
+  },
+  {
+    "clave": "CONGELADOS",
+    "etiqueta": "Congelados"
+  },
+  {
+    "clave": "MEDICAMENTOS",
+    "etiqueta": "Medicamentos"
   }
 ]

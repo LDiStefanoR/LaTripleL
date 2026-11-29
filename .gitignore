@@ -50,6 +50,7 @@ yarn-error.log*
 /data/pedidos.json
 /data/cuentas.json
 /data/ventas-caja.json
+/data/arca.json
 
 # sqlite / auth local
 /auth

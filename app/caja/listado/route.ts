@@ -83,6 +83,21 @@ export async function GET(request: NextRequest) {
         total: c.total,
       })),
       retiros,
+      pagos: cuentas.pagos
+        .filter((p) => p.estado === "confirmado")
+        .map((p) => {
+          const cliente = cuentas.clientes.find((c) => c.id === p.clienteId);
+          const ticket = cuentas.tickets.find((t) => t.id === p.ticketId);
+          const factura = ticket?.numero || (p.nota.match(/factura\s+(\d+)/i)?.[1] ?? "");
+          return {
+            creadoEn: p.creadoEn,
+            cliente: cliente?.nombre ?? "",
+            factura,
+            medio: p.medio,
+            monto: p.monto,
+            nota: p.nota,
+          };
+        }),
     },
     {
       desde: request.nextUrl.searchParams.get("desde") ?? "",

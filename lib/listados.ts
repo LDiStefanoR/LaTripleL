@@ -11,11 +11,18 @@ export type TipoListado =
   | "mas-deudas"
   | "morosidad"
   | "ventas"
+  | "ventas-empleado"
+  | "caja-dia"
+  | "cobros-deuda"
+  | "deudas-nuevas"
   | "costo-ventas"
   | "ganancia"
   | "valor-stock"
   | "compras-proveedor"
-  | "salidas-caja";
+  | "salidas-caja"
+  | "comprobantes-arca"
+  | "tickets-sin-cae"
+  | "notas-credito";
 
 export type ProductoListado = {
   id: string;
@@ -38,6 +45,14 @@ export type VentaListado = {
   total: number;
   anulada?: boolean;
   lineas: { productoId: string; cantidad: number; precio: number }[];
+  fiscal?: { estado: string; cae?: string; numeroTxt?: string; error?: string };
+  devoluciones?: {
+    id: string;
+    creadoEn: string;
+    total: number;
+    empleado: string;
+    fiscal?: { estado?: string; cae?: string; numeroTxt?: string };
+  }[];
 };
 
 export type DeudaListado = {
@@ -64,6 +79,15 @@ export type RetiroListado = {
   monto: number;
 };
 
+export type PagoListado = {
+  creadoEn: string;
+  cliente: string;
+  factura: string;
+  medio: string;
+  monto: number;
+  nota: string;
+};
+
 export type FiltroListado = {
   desde?: string;
   hasta?: string;
@@ -86,11 +110,18 @@ const TITULOS: Record<TipoListado, string> = {
   "mas-deudas": "Clientes con más deudas",
   morosidad: "Clientes con alta morosidad",
   ventas: "Ventas",
+  "ventas-empleado": "Ventas por empleado",
+  "caja-dia": "Caja del día",
+  "cobros-deuda": "Cobros de deudas",
+  "deudas-nuevas": "Deudas nuevas",
   "costo-ventas": "Costo de productos vendidos",
-  ganancia: "Ganancia de ventas",
+  ganancia: "Ganancia de mercadería",
   "valor-stock": "Costo de mercadería en stock",
   "compras-proveedor": "Comprobantes de recepción",
   "salidas-caja": "Salidas de efectivo",
+  "comprobantes-arca": "Comprobantes con CAE",
+  "tickets-sin-cae": "Tickets sin CAE",
+  "notas-credito": "Notas de crédito / devoluciones",
 };
 
 export function tituloListado(tipo: TipoListado) {
@@ -110,6 +141,29 @@ function enRango(iso: string, filtro: FiltroListado) {
   if (filtro.desde && dia < filtro.desde) return false;
   if (filtro.hasta && dia > filtro.hasta) return false;
   return true;
+}
+
+function montosPorFormaPago(forma: string, total: number): Record<string, number> {
+  const mix = forma.match(/Efectivo\s+(.+?)\s+\+\s+Transferencia\s+(.+)/i);
+  if (mix) {
+    const efectivo = Number(mix[1].replace(/\D/g, "")) || 0;
+    const transferencia = Number(mix[2].replace(/\D/g, "")) || 0;
+    return { Efectivo: efectivo, Transferencia: transferencia };
+  }
+  return { [etiquetaFormaPago(forma)]: total };
+}
+
+const PRESTAMO_EFECTIVO = new Set(["1g", "1g2"]);
+
+function esPrestamoEfectivo(producto: { codigo?: string; nombre?: string }) {
+  const codigo = (producto.codigo ?? "").trim().toLowerCase();
+  if (PRESTAMO_EFECTIVO.has(codigo)) return true;
+  const nombre = (producto.nombre ?? "").trim().toLowerCase();
+  return nombre === "gramo" || nombre === "g m-d";
+}
+
+function esVentaDeuda(forma: string) {
+  return forma.trim().toLowerCase() === "deuda";
 }
 
 function coincide(q: string, partes: string[]) {
@@ -160,13 +214,18 @@ export function armarListado(
     etiqueta: Record<string, string>;
     comprobantes?: ComprobanteListado[];
     retiros?: RetiroListado[];
+    pagos?: PagoListado[];
   },
   filtro: FiltroListado = {},
 ): TablaListado {
   const q = filtro.q ?? "";
   if (tipo === "valor-stock") {
     const lista = datos.productos.filter(
-      (p) => typeof p.stock === "number" && p.stock !== 0 && coincide(q, [p.codigo, p.nombre]),
+      (p) =>
+        !esPrestamoEfectivo(p) &&
+        typeof p.stock === "number" &&
+        p.stock !== 0 &&
+        coincide(q, [p.codigo, p.nombre]),
     );
     const filas = lista.map((p) => {
       const stock = p.stock ?? 0;
@@ -232,8 +291,84 @@ export function armarListado(
       filas,
     };
   }
-  const productos = datos.productos.filter((p) =>
-    coincide(q, [p.codigo, p.nombre, datos.etiqueta[p.seccion] ?? p.seccion]),
+
+  if (tipo === "cobros-deuda") {
+    const lista = (datos.pagos ?? [])
+      .filter((p) => enRango(p.creadoEn, filtro) && coincide(q, [p.cliente, p.factura, p.medio, p.nota]))
+      .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
+    const filas = lista.map((p) => {
+      const cuando = fechaHoraVenta(p.creadoEn);
+      return [cuando.dia, p.factura || "—", p.cliente, p.medio, formatoPesos(p.monto)];
+    });
+    if (filas.length > 0) {
+      filas.push(["", "", "Total", "", formatoPesos(lista.reduce((suma, p) => suma + p.monto, 0))]);
+    }
+    return {
+      titulo: TITULOS[tipo],
+      columnas: ["Día", "Factura", "Cliente", "Medio", "Importe"],
+      filas,
+    };
+  }
+
+  if (tipo === "deudas-nuevas") {
+    const lista = datos.ventas
+      .filter((v) => !v.anulada && esVentaDeuda(v.formaPago) && enRango(v.creadoEn, filtro))
+      .filter((v) => coincide(q, [v.cliente, v.empleado, String(v.numero)]))
+      .sort((a, b) => b.numero - a.numero);
+    const filas = lista.map((v) => {
+      const cuando = fechaHoraVenta(v.creadoEn);
+      return [String(v.numero), cuando.dia, v.empleado, v.cliente, formatoPesos(v.total)];
+    });
+    if (filas.length > 0) {
+      filas.push(["", "", "", "Total", formatoPesos(lista.reduce((suma, v) => suma + v.total, 0))]);
+    }
+    return {
+      titulo: TITULOS[tipo],
+      columnas: ["Factura", "Día", "Empleado", "Cliente", "Importe"],
+      filas,
+    };
+  }
+
+  if (tipo === "caja-dia") {
+    const ventasDia = datos.ventas.filter((v) => !v.anulada && enRango(v.creadoEn, filtro));
+    const cobradas = ventasDia.filter((v) => !esVentaDeuda(v.formaPago));
+    const deudas = ventasDia.filter((v) => esVentaDeuda(v.formaPago));
+    const cobros = (datos.pagos ?? []).filter((p) => enRango(p.creadoEn, filtro));
+    const gastos = (datos.retiros ?? []).filter((r) => enRango(r.creadoEn, filtro));
+    const costoPorId = new Map(datos.productos.map((p) => [p.id, p.costo]));
+    let costo = 0;
+    for (const v of ventasDia) {
+      for (const l of v.lineas) {
+        const unitario = costoPorId.get(l.productoId);
+        if (typeof unitario === "number") costo += unitario * l.cantidad;
+      }
+    }
+    const ventaTotal = cobradas.reduce((s, v) => s + v.total, 0) + deudas.reduce((s, v) => s + v.total, 0);
+    const cobradoVentas = cobradas.reduce((s, v) => s + v.total, 0);
+    const deudaNueva = deudas.reduce((s, v) => s + v.total, 0);
+    const cobradoDeuda = cobros.reduce((s, p) => s + p.monto, 0);
+    const gastado = gastos.reduce((s, r) => s + r.monto, 0);
+    const filas = [
+      ["Ventas cobradas", String(cobradas.length), formatoPesos(cobradoVentas)],
+      ["Deudas nuevas", String(deudas.length), formatoPesos(deudaNueva)],
+      ["Total ventas (como el TPV)", String(ventasDia.length), formatoPesos(ventaTotal)],
+      ["Cobros de deudas", String(cobros.length), formatoPesos(cobradoDeuda)],
+      ["Dinero que entra (cobradas + cobros)", "", formatoPesos(cobradoVentas + cobradoDeuda)],
+      ["Costo de la mercadería vendida", "", formatoPesos(costo)],
+      ["Ganancia de mercadería (venta − costo)", "", formatoPesos(ventaTotal - costo)],
+      ["Gastos / retiros", String(gastos.length), formatoPesos(gastado)],
+    ];
+    return {
+      titulo: TITULOS[tipo],
+      columnas: ["Concepto", "Cantidad", "Importe"],
+      filas,
+    };
+  }
+
+  const productos = datos.productos.filter(
+    (p) =>
+      !esPrestamoEfectivo(p) &&
+      coincide(q, [p.codigo, p.nombre, datos.etiqueta[p.seccion] ?? p.seccion]),
   );
 
   if (tipo === "stock-actual" || tipo === "stock-minimo" || tipo === "sin-stock") {
@@ -244,10 +379,22 @@ export function armarListado(
       if (tipo === "sin-stock") return p.stock === 0;
       return true;
     });
+    const filas = lista.map((p) => filaProducto(p, datos.etiqueta));
+    if (tipo === "stock-actual" && filas.length > 0) {
+      let costoVal = 0;
+      let ventaVal = 0;
+      for (const p of lista) {
+        if (typeof p.stock !== "number" || p.stock <= 0) continue;
+        if (p.costo != null) costoVal += p.costo * p.stock;
+        ventaVal += p.precio * p.stock;
+      }
+      filas.push(["", "Valoración de stock a costo", "", "", "", formatoPesos(costoVal), ""]);
+      filas.push(["", "Valoración de stock a precio de venta", "", "", "", "", formatoPesos(ventaVal)]);
+    }
     return {
       titulo: TITULOS[tipo],
       columnas: COLUMNAS_PRODUCTO,
-      filas: lista.map((p) => filaProducto(p, datos.etiqueta)),
+      filas,
     };
   }
 
@@ -362,13 +509,128 @@ export function armarListado(
     };
   }
 
+  if (tipo === "comprobantes-arca" || tipo === "tickets-sin-cae") {
+    const conCae = tipo === "comprobantes-arca";
+    const lista = datos.ventas
+      .filter((v) => enRango(v.creadoEn, filtro))
+      .filter((v) => (conCae ? Boolean(v.fiscal?.cae) : !v.fiscal?.cae))
+      .filter((v) =>
+        coincide(q, [
+          v.cliente,
+          v.empleado,
+          String(v.numero),
+          v.fiscal?.cae ?? "",
+          v.fiscal?.numeroTxt ?? "",
+          v.fiscal?.estado ?? "",
+        ]),
+      )
+      .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
+    return {
+      titulo: TITULOS[tipo],
+      columnas: ["Caja", "ARCA", "CAE", "Día", "Cliente", "Estado", "Importe"],
+      filas: lista.map((v) => {
+        const cuando = fechaHoraVenta(v.creadoEn);
+        return [
+          String(v.numero),
+          v.fiscal?.numeroTxt ?? "—",
+          v.fiscal?.cae ?? "—",
+          cuando.dia,
+          v.cliente,
+          v.fiscal?.estado === "cae" ? "CAE" : v.fiscal?.estado === "tope" ? "Tope" : v.fiscal?.estado === "error" ? "Error" : "Sin CAE",
+          formatoPesos(v.total),
+        ];
+      }),
+    };
+  }
+
+  if (tipo === "notas-credito") {
+    const filas: string[][] = [];
+    for (const v of datos.ventas) {
+      for (const d of v.devoluciones ?? []) {
+        if (!enRango(d.creadoEn, filtro)) continue;
+        if (!coincide(q, [v.cliente, d.empleado, String(v.numero), d.fiscal?.cae ?? "", d.fiscal?.numeroTxt ?? ""])) {
+          continue;
+        }
+        const cuando = fechaHoraVenta(d.creadoEn);
+        filas.push([
+          String(v.numero),
+          d.fiscal?.numeroTxt ?? "interna",
+          d.fiscal?.cae ?? "—",
+          cuando.dia,
+          v.cliente,
+          d.empleado,
+          formatoPesos(d.total),
+        ]);
+      }
+    }
+    filas.sort((a, b) => b[3].localeCompare(a[3]));
+    return {
+      titulo: TITULOS[tipo],
+      columnas: ["Venta caja", "NC ARCA", "CAE", "Día", "Cliente", "Empleado", "Importe"],
+      filas,
+    };
+  }
+
+  if (tipo === "ventas-empleado") {
+    const lista = datos.ventas
+      .filter((v) => !v.anulada)
+      .filter((v) => enRango(v.creadoEn, filtro))
+      .filter((v) => coincide(q, [v.empleado, v.formaPago]));
+    const medios = new Set<string>();
+    const porEmpleado = new Map<
+      string,
+      { ventas: number; total: number; pagos: Record<string, number> }
+    >();
+    for (const v of lista) {
+      const fila = porEmpleado.get(v.empleado) ?? { ventas: 0, total: 0, pagos: {} };
+      fila.ventas += 1;
+      fila.total += v.total;
+      for (const [medio, monto] of Object.entries(montosPorFormaPago(v.formaPago, v.total))) {
+        medios.add(medio);
+        fila.pagos[medio] = (fila.pagos[medio] ?? 0) + monto;
+      }
+      porEmpleado.set(v.empleado, fila);
+    }
+    const columnasPago = [...medios].sort((a, b) => a.localeCompare(b, "es"));
+    const filas = [...porEmpleado.entries()]
+      .sort((a, b) => b[1].total - a[1].total)
+      .map(([empleado, fila]) => [
+        empleado,
+        String(fila.ventas),
+        ...columnasPago.map((medio) => (fila.pagos[medio] ? formatoPesos(fila.pagos[medio]) : "—")),
+        formatoPesos(fila.total),
+      ]);
+    const totales = [...porEmpleado.values()].reduce(
+      (acc, fila) => {
+        acc.ventas += fila.ventas;
+        acc.total += fila.total;
+        for (const medio of columnasPago) acc.pagos[medio] = (acc.pagos[medio] ?? 0) + (fila.pagos[medio] ?? 0);
+        return acc;
+      },
+      { ventas: 0, total: 0, pagos: {} as Record<string, number> },
+    );
+    if (filas.length > 0) {
+      filas.push([
+        "Total",
+        String(totales.ventas),
+        ...columnasPago.map((medio) => (totales.pagos[medio] ? formatoPesos(totales.pagos[medio]) : "—")),
+        formatoPesos(totales.total),
+      ]);
+    }
+    return {
+      titulo: TITULOS["ventas-empleado"],
+      columnas: ["Empleado", "Ventas", ...columnasPago, "Total"],
+      filas,
+    };
+  }
+
   const ventas = datos.ventas
     .filter((v) => enRango(v.creadoEn, filtro))
-    .filter((v) => coincide(q, [v.cliente, v.empleado, String(v.numero), v.formaPago]))
+    .filter((v) => coincide(q, [v.cliente, v.empleado, String(v.numero), v.formaPago, v.fiscal?.cae ?? "", v.fiscal?.estado ?? ""]))
     .sort((a, b) => b.numero - a.numero);
   return {
     titulo: TITULOS.ventas,
-    columnas: ["Factura", "Día", "Hora", "Empleado", "Cliente", "Pago", "Importe"],
+    columnas: ["Factura", "Día", "Hora", "Empleado", "Cliente", "Pago", "ARCA", "Importe"],
     filas: ventas.map((v) => {
       const cuando = fechaHoraVenta(v.creadoEn);
       return [
@@ -378,6 +640,7 @@ export function armarListado(
         v.empleado,
         v.cliente,
         etiquetaFormaPago(v.formaPago),
+        v.fiscal?.cae ? v.fiscal.numeroTxt ?? "CAE" : v.fiscal?.estado === "tope" ? "Sin CAE (tope)" : "Sin CAE",
         formatoPesos(v.total),
       ];
     }),

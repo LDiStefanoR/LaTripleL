@@ -20,6 +20,17 @@ export type LineaDevolucionCaja = {
   precio: number;
 };
 
+export type FiscalCaja = {
+  estado: "cae" | "omitido" | "tope" | "error";
+  tipoAfip?: number;
+  puntoVenta?: number;
+  numeroAfip?: number;
+  numeroTxt?: string;
+  cae?: string;
+  caeVto?: string;
+  error?: string;
+};
+
 export type DevolucionCaja = {
   id: string;
   creadoEn: string;
@@ -27,6 +38,7 @@ export type DevolucionCaja = {
   reponerStock: boolean;
   lineas: LineaDevolucionCaja[];
   total: number;
+  fiscal?: FiscalCaja;
 };
 
 export type VentaCaja = {
@@ -42,6 +54,7 @@ export type VentaCaja = {
   total: number;
   anulada?: boolean;
   devoluciones?: DevolucionCaja[];
+  fiscal?: FiscalCaja;
 };
 
 export function hoyArgentina(fecha = new Date()) {

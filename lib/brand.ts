@@ -6,6 +6,7 @@ export const BRAND_RED = "#DC2F02";
 export const BRAND_YELLOW = "#FFBA08";
 
 export const BRAND_NAME = "La Triple L";
+export const SITE_CATALOG_URL = "https://www.kioskorosario.com/catalogo";
 export const BRAND_TAGLINE = "Tu minimarket de barrio, abierto cuando lo necesitás";
 
 export const ADDRESS_LINE = "Garay 1005";

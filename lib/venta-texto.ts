@@ -16,6 +16,17 @@ export function etiquetaFormaPago(forma: string) {
   return forma;
 }
 
+export function fechaCaeTxt(iso?: string) {
+  if (!iso) return "";
+  const limpio = iso.trim();
+  if (/^\d{8}$/.test(limpio)) {
+    return `${limpio.slice(6, 8)}/${limpio.slice(4, 6)}/${limpio.slice(0, 4)}`;
+  }
+  const m = limpio.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  return limpio;
+}
+
 export function fechaHoraVenta(iso: string) {
   const fecha = new Date(iso);
   const dia = new Intl.DateTimeFormat("es-AR", {

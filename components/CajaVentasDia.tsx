@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { VentaCaja } from "@/lib/caja";
-import { diaArgentina, etiquetaFormaPago, fechaHoraVenta } from "@/lib/venta-texto";
+import { diaArgentina, etiquetaFormaPago, fechaCaeTxt, fechaHoraVenta } from "@/lib/venta-texto";
 import { caja } from "@/components/caja-estilo";
 import { formatoPesos, nombreVitrina } from "@/lib/format";
 
@@ -39,6 +39,7 @@ export function CajaVentasDia({
                   <th className="px-2 py-2">Empleado</th>
                   <th className="px-2 py-2">Cliente</th>
                   <th className="px-2 py-2">Pago</th>
+                  <th className="px-2 py-2">ARCA</th>
                   <th className="px-2 py-2 text-right">Importe</th>
                 </tr>
               </thead>
@@ -63,6 +64,9 @@ export function CajaVentasDia({
                       <td className="px-2 py-2">{v.empleado}</td>
                       <td className="px-2 py-2">{v.cliente}</td>
                       <td className="px-2 py-2">{etiquetaFormaPago(v.formaPago)}</td>
+                      <td className="px-2 py-2">
+                        {v.fiscal?.cae ? v.fiscal.numeroTxt ?? "CAE" : v.fiscal?.estado === "tope" ? "Tope" : "Sin CAE"}
+                      </td>
                       <td className="px-2 py-2 text-right font-black">{formatoPesos(v.total)}</td>
                     </tr>
                   );
@@ -91,6 +95,7 @@ function TicketVenta({
     <article className="mx-auto w-full max-w-sm overflow-hidden rounded-2xl border border-neutral-200 bg-white font-mono text-sm shadow-sm">
       <p className="bg-movipack-deep py-3 text-center font-display text-lg font-bold italic tracking-wide text-confetti">La Triple L</p>
       <div className="px-4 py-4">
+      <img src="/recursos/logo.jpg" alt="" className="mx-auto mb-2 h-14 w-14 rounded-lg object-contain" />
       <p className="text-center text-xs">Garay 1005 · Rosario</p>
       <p className="my-2 text-center text-xs">--------------------------------</p>
       <p className="text-center text-base font-black">Factura {venta.numero}</p>
@@ -114,6 +119,21 @@ function TicketVenta({
       </ul>
       <p className="text-center text-xs">--------------------------------</p>
       <p className="mt-2 text-center text-base font-black">TOTAL {formatoPesos(venta.total)}</p>
+      {venta.fiscal?.cae ? (
+        <p className="mt-2 text-center text-xs">
+          CAE {venta.fiscal.cae}
+          <br />
+          {venta.fiscal.numeroTxt}
+          {venta.fiscal.caeVto ? (
+            <>
+              <br />
+              Vto. CAE {fechaCaeTxt(venta.fiscal.caeVto)}
+            </>
+          ) : null}
+        </p>
+      ) : (
+        <p className="mt-2 text-center text-xs">Ticket interno · sin CAE</p>
+      )}
       <div className="mt-4 grid gap-2">
         <a
           href={`/caja/comprobante/${venta.id}?formato=a4`}

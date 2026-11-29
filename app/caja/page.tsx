@@ -5,6 +5,7 @@ import { leerCuentas, listarCreditosPendientes, listarFichasAdmin } from "@/lib/
 import { listarPedidos } from "@/lib/pedidos";
 import { contarAlertasAdmin } from "@/app/acciones/cuentas";
 import { leerVentasCaja, ultimoNumeroVenta, ventasDelDia } from "@/lib/caja";
+import { resumenArcaOperativo } from "@/lib/arca-caja";
 import { leerRetirosCaja } from "@/lib/retiros-caja";
 import {
   leerComprobantesCompra,
@@ -36,7 +37,7 @@ export default async function CajaPage({
   const params = await searchParams;
   const vistaPedidos = (Array.isArray(params.vista) ? params.vista[0] : params.vista) === "pedidos";
 
-  const [ajustes, productos, ventas, historial, ultima, proveedores, pedidosProveedor, regularizaciones, entradas, usuarios, cuentas, mediosPago, alertasIniciales, retiros, comprobantes, pedidosWeb, creditos] =
+  const [ajustes, productos, ventas, historial, ultima, proveedores, pedidosProveedor, regularizaciones, entradas, usuarios, cuentas, mediosPago, alertasIniciales, retiros, comprobantes, pedidosWeb, creditos, arca] =
     await Promise.all([
       leerAjustes(),
       leerProductos(),
@@ -55,6 +56,7 @@ export default async function CajaPage({
       leerComprobantesCompra(),
       listarPedidos(),
       listarCreditosPendientes(),
+      resumenArcaOperativo(),
     ]);
   const [rubros, fichas] = await Promise.all([
     leerRubros(productos.map((p) => p.seccion)),
@@ -64,6 +66,7 @@ export default async function CajaPage({
   return (
     <CajaPanel
       empleado={sesion.nombre}
+      cajaUsuarioId={usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email))?.id ?? ""}
       esAdmin={sesion.rol === "admin"}
       ultimaFactura={ultima}
       ventas={ventas}
@@ -173,10 +176,26 @@ export default async function CajaPage({
       solicitudes={fichas.data.solicitudes}
       alertasIniciales={alertasIniciales}
       retiros={retiros}
+      pagosListado={cuentas.pagos
+        .filter((p) => p.estado === "confirmado")
+        .map((p) => {
+          const cliente = cuentas.clientes.find((c) => c.id === p.clienteId);
+          const ticket = cuentas.tickets.find((t) => t.id === p.ticketId);
+          const factura = ticket?.numero || (p.nota.match(/factura\s+(\d+)/i)?.[1] ?? "");
+          return {
+            creadoEn: p.creadoEn,
+            cliente: cliente?.nombre ?? "",
+            factura,
+            medio: p.medio,
+            monto: p.monto,
+            nota: p.nota,
+          };
+        })}
       comprobantes={comprobantes}
       envio={ajustes.envio}
       pedidosWeb={pedidosWeb}
       creditos={creditos}
+      arca={arca}
       vistaInicial={vistaPedidos && sesion.rol === "admin" ? "pedidos" : "inicio"}
     />
   );

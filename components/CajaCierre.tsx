@@ -26,6 +26,13 @@ export type ComprobanteCaja = {
   cliente: string;
   total: number;
   lineas: LineaCierre[];
+  fiscal?: {
+    estado?: string;
+    cae?: string;
+    caeVto?: string;
+    numeroTxt?: string;
+    error?: string;
+  };
 };
 
 export type VentaRapida = {
@@ -248,7 +255,7 @@ export function CajaCierre({
   }
 
   const etiquetaCobrar = pending
-    ? "Cobrando…"
+    ? "Cobrando y solicitando CAE…"
     : pedidoWeb
       ? "Cobrar y marcar enviando"
       : esMixto
@@ -571,6 +578,11 @@ export function CajaCierre({
             {etiquetaCobrar}
           </button>
         </div>
+        {pending && (
+          <p className="text-center text-xs font-semibold text-neutral-500">
+            Solicitando CAE a ARCA. Cuando termine, volvés a la caja con un aviso en la esquina.
+          </p>
+        )}
       </div>
     </section>
   );

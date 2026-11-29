@@ -16,7 +16,7 @@ import { costoEnvio, etiquetaCostoEnvio } from "@/lib/envio";
 import { digitosMonto, formatoPesos, nombreVitrina, textoMonto } from "@/lib/format";
 import type { EscalaEnvio } from "@/types/ajustes";
 import type { MedioPago } from "@/lib/medios-pago";
-import { diaArgentina, etiquetaFormaPago, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
+import { diaArgentina, etiquetaFormaPago, fechaCaeTxt, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
 import type { ComprobanteCompra } from "@/lib/deposito";
 import type { RetiroCaja } from "@/lib/retiros-caja";
 import type { VentaCaja } from "@/lib/caja";
@@ -34,6 +34,8 @@ import {
 } from "@/components/CajaIconos";
 import type { PermisoCaja } from "@/lib/permisos-caja";
 import { CajaListados } from "@/components/CajaListados";
+import type { PagoListado } from "@/lib/listados";
+import type { ResumenArcaVista } from "@/components/CajaArca";
 import {
   CajaDeposito,
   type CompraCaja,
@@ -61,6 +63,8 @@ import type { PedidoProveedor, Proveedor, RegularizacionStock } from "@/lib/depo
 import type { NovedadAdmin, ResumenCliente, SolicitudCuenta } from "@/types/cuenta";
 import type { Producto } from "@/types/producto";
 import type { Rubro } from "@/types/rubro";
+import { APP_VERSION } from "@/lib/app-version";
+import { BRAND_NAME, SITE_CATALOG_URL } from "@/lib/brand";
 
 export type ProductoCaja = {
   id: string;
@@ -89,6 +93,7 @@ export function CajaPanel({
   ventas,
   historial,
   empleado,
+  cajaUsuarioId,
   ultimaFactura,
   esAdmin,
   proveedores,
@@ -114,10 +119,12 @@ export function CajaPanel({
   solicitudes,
   alertasIniciales,
   retiros,
+  pagosListado,
   comprobantes,
   envio,
   pedidosWeb,
   creditos,
+  arca,
   vistaInicial = "inicio",
 }: {
   productos: ProductoCaja[];
@@ -125,6 +132,7 @@ export function CajaPanel({
   ventas: VentaCaja[];
   historial: VentaCaja[];
   empleado: string;
+  cajaUsuarioId: string;
   ultimaFactura: number;
   esAdmin: boolean;
   proveedores: Proveedor[];
@@ -150,10 +158,12 @@ export function CajaPanel({
   solicitudes: SolicitudCuenta[];
   alertasIniciales: AlertasAdmin;
   retiros: RetiroCaja[];
+  pagosListado: PagoListado[];
   comprobantes: ComprobanteCompra[];
   envio: EscalaEnvio;
   pedidosWeb: Pedido[];
   creditos: CreditoPendiente[];
+  arca?: ResumenArcaVista | null;
   vistaInicial?: Vista;
 }) {
   const router = useRouter();
@@ -175,21 +185,15 @@ export function CajaPanel({
   const [montoRetiro, setMontoRetiro] = useState("");
   const [mensaje, setMensaje] = useState<EstadoCaja>(null);
   const [reloj, setReloj] = useState("");
-  const [empleadoTurno, setEmpleadoTurno] = useState<PersonaCaja | null>(null);
+  const empleadoTurno = useMemo(
+    () => personas.find((p) => p.id === cajaUsuarioId && (p.rol === "caja" || p.rol === "admin")) ?? null,
+    [personas, cajaUsuarioId],
+  );
   const [buscarProductos, setBuscarProductos] = useState(false);
   const [ultimasAbiertas, setUltimasAbiertas] = useState(false);
   const [deudaAbierta, setDeudaAbierta] = useState<string | null>(null);
   const panelDeudas = useRef<HTMLDivElement>(null);
   const [pending, start] = useTransition();
-  const empleados = useMemo(
-    () =>
-      personas
-        .filter((p) => p.rol === "caja" || p.rol === "admin")
-        .slice()
-        .sort((a, b) => nombreVisible(a).localeCompare(nombreVisible(b), "es")),
-    [personas],
-  );
-
   useEffect(() => {
     const pintar = () => {
       setReloj(
@@ -216,7 +220,7 @@ export function CajaPanel({
 
   useEffect(() => {
     if (!cartel) return;
-    const id = window.setTimeout(() => setCartel(null), 8000);
+    const id = window.setTimeout(() => setCartel(null), 10000);
     return () => window.clearTimeout(id);
   }, [cartel]);
 
@@ -351,6 +355,7 @@ export function CajaPanel({
     email?: string;
     telefono?: string;
     clienteId?: string;
+    documento?: string;
     formaPago?: PagoCierre;
   }) {
     const data = new FormData();
@@ -358,7 +363,8 @@ export function CajaPanel({
     data.set("email", extra.email ?? "");
     data.set("telefono", extra.telefono ?? "");
     data.set("clienteId", extra.clienteId ?? "");
-    data.set("empleadoId", empleadoTurno?.id ?? "");
+    data.set("documento", extra.documento || clienteVenta?.documento || "");
+    data.set("empleadoId", empleadoTurno?.id ?? cajaUsuarioId);
     if (extra.formaPago) data.set("formaPago", extra.formaPago);
     data.set(
       "lineas",
@@ -487,6 +493,7 @@ export function CajaPanel({
           cliente: datos.cliente,
           total: importe,
           lineas: snapshot,
+          fiscal: r.fiscal,
         });
         router.refresh();
         return;
@@ -515,6 +522,7 @@ export function CajaPanel({
           cliente: datos.cliente,
           total: importe,
           lineas: snapshot,
+          fiscal: r.fiscal,
         });
         router.refresh();
         return;
@@ -539,17 +547,16 @@ export function CajaPanel({
       setComprobante(null);
       setCartel(null);
       setMensaje(null);
-      setVista(empleadoTurno ? "venta" : "empleado");
+      setVista("venta");
       return;
     }
     setMensaje(null);
-    setEmpleadoTurno(null);
-    setVista("empleado");
+    setVista("venta");
   }
 
   function guardarRetiro() {
     const data = new FormData();
-    data.set("empleadoId", empleadoTurno?.id ?? "");
+    data.set("empleadoId", empleadoTurno?.id ?? cajaUsuarioId);
     data.set("concepto", conceptoRetiro);
     data.set("monto", montoRetiro);
     start(async () => {
@@ -562,15 +569,6 @@ export function CajaPanel({
         router.refresh();
       }
     });
-  }
-
-  function confirmarEmpleado() {
-    if (!empleadoTurno) {
-      setMensaje({ error: "Elegí el empleado que está usando la caja." });
-      return;
-    }
-    setMensaje(null);
-    setVista("venta");
   }
 
   const empleadoRef = useRef(empleadoTurno);
@@ -622,7 +620,7 @@ export function CajaPanel({
           ? { error: `Cargamos el pedido ${data.numero}. No están en la caja: ${faltan.join(", ")}.` }
           : { ok: `Pedido ${data.numero} cargado. Cerrá la venta para marcarlo como enviando.` },
       );
-      setVista(empleadoRef.current ? "venta" : "empleado");
+      setVista("venta");
     }
     function onStorage(e: StorageEvent) {
       if (e.key !== CLAVE_CAJA_PEDIDO || !e.newValue) return;
@@ -660,10 +658,15 @@ export function CajaPanel({
         </p>
       )}
       <header className={`${caja.header} shrink-0`}>
-        <a href="/catalogo" className={`${caja.marca} rounded-lg outline-offset-4 hover:underline`}>
-          La Triple L
+        <a
+          href={SITE_CATALOG_URL}
+          target="_blank"
+          rel="noreferrer"
+          className={`${caja.marca} rounded-lg outline-offset-4 hover:underline`}
+        >
+          {BRAND_NAME}
         </a>
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/60">Caja</p>
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/60">Caja · beta {APP_VERSION}</p>
         <p className={caja.reloj}>{reloj || " "}</p>
         <p className={`${caja.meta} capitalize`}>{fecha}</p>
         <p className={caja.meta}>
@@ -690,13 +693,7 @@ export function CajaPanel({
         <p className={caja.meta}>
           Empleado:{" "}
           <span className={caja.metaFuerte}>
-            {vista === "empleado"
-              ? empleadoTurno
-                ? nombreVisible(empleadoTurno)
-                : "sin confirmar"
-              : empleadoTurno
-                ? nombreVisible(empleadoTurno)
-                : empleado}
+            {empleadoTurno ? nombreVisible(empleadoTurno) : empleado}
           </span>
         </p>
         <p className={caja.meta}>
@@ -717,9 +714,8 @@ export function CajaPanel({
       {mensaje?.error && <p className={caja.avisoError}>{mensaje.error}</p>}
       {mensaje?.ok && <p className={caja.avisoOk}>{mensaje.ok}</p>}
 
-      {(vista === "inicio" || vista === "empleado") && (
-        <div className="min-h-0 flex-1 overflow-auto">
       {vista === "inicio" && (
+        <div className="min-h-0 flex-1 overflow-auto">
         <MenuCaja
           esAdmin={esAdmin}
           permisos={permisos}
@@ -735,21 +731,6 @@ export function CajaPanel({
             setVista("deudas");
           }}
         />
-      )}
-
-      {vista === "empleado" && (
-        <ElegirEmpleado
-          empleados={empleados}
-          elegidoId={empleadoTurno?.id ?? ""}
-          onElegir={setEmpleadoTurno}
-          onConfirmar={confirmarEmpleado}
-          onCancelar={() => {
-            setEmpleadoTurno(null);
-            setMensaje(null);
-            setVista("inicio");
-          }}
-        />
-      )}
         </div>
       )}
 
@@ -757,35 +738,6 @@ export function CajaPanel({
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(18.5rem,26rem)]">
           <section className="flex min-h-0 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
-            {cartel && (
-              <div className="mb-3 rounded-2xl bg-movipack-deep px-4 py-3 text-white">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-confetti">Última venta</p>
-                    <p className="font-display text-2xl font-bold">
-                      Factura {cartel.numero} · {formatoPesos(cartel.total)}
-                    </p>
-                    <p className="text-sm text-white/80">
-                      {cartel.cliente} · {etiquetaFormaPago(cartel.forma)}
-                    </p>
-                    <p className="mt-1 text-xs text-white/70">
-                      {cartel.lineas.map((l) => `${l.cantidad} ${nombreVitrina(l.nombre)} ${formatoPesos(l.precio * l.cantidad)}`).join(" · ")}
-                    </p>
-                  </div>
-                  <button type="button" className="text-sm font-bold text-confetti" onClick={() => setCartel(null)}>
-                    Cerrar
-                  </button>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold">
-                  <a href={`/caja/comprobante/${cartel.id}?formato=ticket`} className="underline">
-                    Ticket
-                  </a>
-                  <a href={`/caja/comprobante/${cartel.id}?formato=a4`} className="underline">
-                    Factura A4
-                  </a>
-                </div>
-              </div>
-            )}
             <CajaBuscarCliente
               personas={personas}
               deudas={deudas}
@@ -1202,6 +1154,7 @@ export function CajaPanel({
             concepto: r.concepto,
             monto: r.monto,
           }))}
+          pagos={pagosListado}
           etiqueta={etiqueta}
           pending={pending}
           onVolver={() => setVista("inicio")}
@@ -1297,6 +1250,7 @@ export function CajaPanel({
           envio={envio}
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
+          arca={arca}
           onSalir={() => setVista("inicio")}
         />
       )}
@@ -1353,6 +1307,62 @@ export function CajaPanel({
           </div>
         </section>
       )}
+        </div>
+      )}
+
+      {cartel && (
+        <div className="pointer-events-none fixed bottom-4 right-4 z-50 w-[min(22rem,calc(100vw-1.5rem))]">
+          <div
+            className={`pointer-events-auto rounded-2xl border px-4 py-3 shadow-2xl shadow-black/25 ${
+              cartel.fiscal?.cae
+                ? "border-emerald-200 bg-white"
+                : cartel.fiscal?.error
+                  ? "border-red-200 bg-white"
+                  : "border-amber-200 bg-white"
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-movipack">
+                  {cartel.fiscal?.cae
+                    ? "CAE autorizado"
+                    : cartel.fiscal?.error
+                      ? "CAE no autorizado"
+                      : "Comprobante generado"}
+                </p>
+                <p className="font-display text-xl font-bold text-neutral-900">
+                  Factura {cartel.numero} · {formatoPesos(cartel.total)}
+                </p>
+                <p className="text-sm font-semibold text-neutral-600">
+                  {cartel.cliente} · {etiquetaFormaPago(cartel.forma)}
+                </p>
+                {cartel.fiscal?.cae ? (
+                  <p className="mt-1 text-xs font-semibold text-emerald-800">
+                    CAE {cartel.fiscal.cae}
+                    {cartel.fiscal.numeroTxt ? ` · ${cartel.fiscal.numeroTxt}` : ""}
+                    {cartel.fiscal.caeVto ? ` · vence ${fechaCaeTxt(cartel.fiscal.caeVto)}` : ""}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs font-semibold text-neutral-600">
+                    {cartel.fiscal?.error
+                      ? `Ticket interno: ${cartel.fiscal.error}`
+                      : "Quedó generado. Podés seguir cobrando."}
+                  </p>
+                )}
+              </div>
+              <button type="button" className="text-xs font-bold text-movipack" onClick={() => setCartel(null)}>
+                Cerrar
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold">
+              <a href={`/caja/comprobante/${cartel.id}?formato=ticket`} className="text-movipack underline">
+                Ticket
+              </a>
+              <a href={`/caja/comprobante/${cartel.id}?formato=a4`} className="text-movipack underline">
+                Factura A4
+              </a>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1518,61 +1528,6 @@ function BuscarProductoVenta({
   );
 }
 
-function ElegirEmpleado({
-  empleados,
-  elegidoId,
-  onElegir,
-  onConfirmar,
-  onCancelar,
-}: {
-  empleados: PersonaCaja[];
-  elegidoId: string;
-  onElegir: (persona: PersonaCaja) => void;
-  onConfirmar: () => void;
-  onCancelar: () => void;
-}) {
-  return (
-    <section className="mx-auto max-w-xl px-4 py-8">
-      <p className={caja.kicker}>Antes de vender</p>
-      <h2 className="mt-1 font-display text-3xl font-bold">¿Quién usa la caja?</h2>
-      <p className="mt-2 text-sm text-neutral-600">
-        Confirmá el empleado que está en el TPV. La venta queda a su nombre.
-      </p>
-      <div className="mt-5 grid gap-2">
-        {empleados.length === 0 && (
-          <p className={caja.panel + " p-4 text-sm"}>No hay empleados cargados en la caja.</p>
-        )}
-        {empleados.map((persona) => {
-          const activo = persona.id === elegidoId;
-          return (
-            <button
-              key={persona.id}
-              type="button"
-              onClick={() => onElegir(persona)}
-              className={`${caja.botonAlto} ${activo ? "!border-movipack !bg-movipack !text-white hover:!text-white" : ""}`}
-            >
-              <span>
-                {nombreVisible(persona)}
-                <span className={`mt-0.5 block text-xs font-semibold ${activo ? "text-white/80" : "text-neutral-500"}`}>
-                  {persona.rol === "admin" ? "Administración" : "Caja"}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="mt-5 grid grid-cols-2 gap-2">
-        <button type="button" onClick={onCancelar} className={caja.boton}>
-          Cancelar
-        </button>
-        <button type="button" disabled={!elegidoId} onClick={onConfirmar} className={caja.primario}>
-          Confirmar
-        </button>
-      </div>
-    </section>
-  );
-}
-
 function MenuCaja({
   esAdmin,
   permisos,
@@ -1601,10 +1556,16 @@ function MenuCaja({
     <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
       <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
         <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Minimarket</p>
-        <a href="/catalogo" className="mt-2 font-display text-4xl font-bold italic leading-none hover:underline">
-          La Triple L
+        <a
+          href={SITE_CATALOG_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 font-display text-4xl font-bold italic leading-none hover:underline"
+        >
+          {BRAND_NAME}
         </a>
         <p className="mt-3 text-sm text-white/80">Caja · Garay 1005</p>
+        <p className="mt-2 text-xs font-semibold tracking-wide text-white/70">Versión beta {APP_VERSION}</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Al enviar a GitHub, avanza la versión beta 0.1.
+
+if [ "$SKIP_BETA_BUMP" = "1" ]; then
+  exit 0
+fi
+
+url="$2"
+case "$url" in
+  *github.com*) ;;
+  *) exit 0 ;;
+esac
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+msg=$(git log -1 --pretty=%s)
+case "$msg" in
+  "Versión beta "*) exit 0 ;;
+esac
+
+ver=$(node scripts/bump-version.mjs) || exit 1
+git add lib/app-version.ts package.json
+if git diff --cached --quiet; then
+  exit 0
+fi
+
+git commit --no-verify -m "Versión beta $ver" || exit 1
+echo ""
+echo "Versión beta $ver agregada. Volvé a enviar a GitHub para subir este commit."
+echo ""
+exit 1
