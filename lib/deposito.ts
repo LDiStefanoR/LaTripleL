@@ -661,6 +661,7 @@ export async function actualizarInventario(datos: {
   const productos = await leerProductos();
   const producto = productos.find((p) => p.id === datos.productoId);
   if (!producto) return { error: "No encontramos ese producto." as const };
+  const stockAnterior = typeof producto.stock === "number" ? producto.stock : null;
   if (datos.proveedorId) {
     const proveedores = await leerProveedores();
     if (!proveedores.some((p) => p.id === datos.proveedorId)) {
@@ -682,5 +683,10 @@ export async function actualizarInventario(datos: {
   producto.precio = precioBase(precioVisible, producto.seccion, ajustes.ajustePorSeccion);
   producto.precioMayorista = Math.round(producto.precio * 0.9);
   await guardarProductos(productos);
-  return { ok: true as const, codigo: producto.codigo };
+  return {
+    ok: true as const,
+    codigo: producto.codigo,
+    stockAnterior,
+    stockNuevo: typeof producto.stock === "number" ? producto.stock : null,
+  };
 }

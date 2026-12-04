@@ -91,9 +91,10 @@ export function resolverPagoPedido(datos: {
   return { pago: { forma: "transferencia", cuentaCorriente: 0, transferencia: total } };
 }
 
-export function validarContacto(contacto: ContactoPedido) {
+export function validarContacto(contacto: ContactoPedido, emailObligatorio = false) {
   if (contacto.nombre.trim().length < 2) return "Ingresá un nombre.";
-  if (!contacto.email.includes("@")) return "Ingresá un mail válido.";
+  if (emailObligatorio && !contacto.email.includes("@")) return "Ingresá un mail válido.";
+  if (contacto.email.trim() && !contacto.email.includes("@")) return "El mail no es válido.";
   if (contacto.telefono.replace(/\D/g, "").length < 8) {
     return "Ingresá un teléfono válido.";
   }
@@ -160,7 +161,7 @@ export async function crearPedido(datos: {
     direccion: datos.contacto.direccion.trim(),
     horarios: textoEntrega(modo, datos.fechaEntrega, datos.franjaReparto),
   };
-  const error = validarContacto(contacto);
+  const error = validarContacto(contacto, datos.clienteRegistrado);
   if (error) return { error };
   const productos = await leerProductos();
   for (const linea of lineasProducto(datos.lineas)) {

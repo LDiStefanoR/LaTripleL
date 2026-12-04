@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { leerAjustes } from "@/lib/ajustes";
 import { ID_LINEA_ENVIO } from "@/lib/carrito";
 import { escribirJsonData, leerJsonData } from "@/lib/data-fs";
 import { guardarProductos, leerProductos } from "@/lib/productos";
@@ -51,6 +52,10 @@ export type VentaCaja = {
   cliente: string;
   clienteId?: string;
   formaPago: string;
+  /** La caja pidió no facturar esta venta. */
+  omitirCae?: boolean;
+  /** Vacío = caja central. Si hay id, la venta es de esa franquicia. */
+  franquiciaId?: string;
   lineas: LineaVentaCaja[];
   total: number;
   anulada?: boolean;
@@ -110,13 +115,16 @@ export async function descontarStock(
   movimientos: { productoId: string; cantidad: number }[],
 ) {
   if (movimientos.length === 0) return;
+  const permitirNegativo = (await leerAjustes()).permitirVentaSinStock;
   const productos = await leerProductos();
   let cambio = false;
   for (const mov of movimientos) {
     if (mov.cantidad < 1) continue;
     const producto = productos.find((p) => p.id === mov.productoId);
     if (!producto || typeof producto.stock !== "number") continue;
-    producto.stock = Math.max(0, producto.stock - mov.cantidad);
+    producto.stock = permitirNegativo
+      ? producto.stock - mov.cantidad
+      : Math.max(0, producto.stock - mov.cantidad);
     cambio = true;
   }
   if (cambio) await guardarProductos(productos);
@@ -128,12 +136,20 @@ export async function registrarVentaCaja(datos: {
   cliente: string;
   clienteId?: string;
   formaPago?: string;
+  omitirCae?: boolean;
+  franquiciaId?: string;
   lineas: { productoId: string; cantidad: number; precio: number }[];
 }) {
   if (datos.lineas.length === 0) {
     return { error: "La venta está vacía." as const };
   }
   const productos = await leerProductos();
+  const permitirSinStock = (await leerAjustes()).permitirVentaSinStock;
+  const franquiciaId = datos.franquiciaId?.trim() || "";
+  const stockLocal = franquiciaId
+    ? (await import("@/lib/stock-franquicia")).leerStockFranquicias().then((mapa) => mapa[franquiciaId] ?? {})
+    : null;
+  const local = stockLocal ? await stockLocal : null;
   const armadas: LineaVentaCaja[] = [];
   for (const linea of datos.lineas) {
     if (!Number.isFinite(linea.cantidad) || linea.cantidad < 1) {
@@ -153,9 +169,10 @@ export async function registrarVentaCaja(datos: {
     const producto = productos.find((p) => p.id === linea.productoId);
     if (!producto) return { error: "Hay un producto que ya no está en el catálogo." as const };
     const cantidad = Math.round(linea.cantidad);
-    if (typeof producto.stock === "number" && producto.stock < cantidad) {
+    const stockActual = local ? (local[producto.id] ?? 0) : producto.stock;
+    if (!permitirSinStock && typeof stockActual === "number" && stockActual < cantidad) {
       return {
-        error: `No hay stock de ${producto.nombre}. Quedan ${producto.stock}.` as const,
+        error: `No hay stock de ${producto.nombre}. Quedan ${stockActual}.` as const,
       };
     }
     armadas.push({
@@ -164,18 +181,30 @@ export async function registrarVentaCaja(datos: {
       nombre: producto.nombre,
       precio: Math.round(linea.precio),
       cantidad,
-      descontoStock: typeof producto.stock === "number",
+      descontoStock: local ? true : typeof producto.stock === "number",
     });
   }
 
-  for (const linea of armadas) {
-    if (!linea.descontoStock) continue;
-    const producto = productos.find((p) => p.id === linea.productoId);
-    if (producto && typeof producto.stock === "number") {
-      producto.stock -= linea.cantidad;
+  if (local && franquiciaId) {
+    const { aplicarStockFranquicia } = await import("@/lib/stock-franquicia");
+    const aplicado = await aplicarStockFranquicia(
+      franquiciaId,
+      armadas.filter((l) => l.descontoStock).map((l) => ({ productoId: l.productoId, cantidad: l.cantidad })),
+      permitirSinStock,
+    );
+    if ("error" in aplicado) {
+      return { error: "No se pudo descontar el stock de la franquicia." as const };
     }
+  } else {
+    for (const linea of armadas) {
+      if (!linea.descontoStock) continue;
+      const producto = productos.find((p) => p.id === linea.productoId);
+      if (producto && typeof producto.stock === "number") {
+        producto.stock -= linea.cantidad;
+      }
+    }
+    await guardarProductos(productos);
   }
-  await guardarProductos(productos);
 
   const ventas = await leerVentasCaja();
   const numero = ventas.reduce((max, v) => Math.max(max, v.numero || 0), 0) + 1;
@@ -188,6 +217,8 @@ export async function registrarVentaCaja(datos: {
     cliente: datos.cliente.trim() || "Cliente genérico",
     clienteId: datos.clienteId || undefined,
     formaPago: datos.formaPago ?? "contado",
+    omitirCae: datos.omitirCae === true,
+    franquiciaId: franquiciaId || undefined,
     lineas: armadas,
     total: armadas.reduce((suma, l) => suma + l.precio * l.cantidad, 0),
   };

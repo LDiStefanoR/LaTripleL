@@ -14,6 +14,10 @@ export type ArcaConfig = {
   key: string;
   /** 0 = sin tope. Si hay tope, al alcanzarlo se deja de pedir CAE. */
   topeMensual: number;
+  /** todos: factura todo hasta el tope. solo_electronicos: contado sin CAE. tope_sigue_electronicos: pasado el tope, solo transferencia, electrónicos y mixtos. */
+  modoCae: "todos" | "solo_electronicos" | "tope_sigue_electronicos";
+  /** Muestra en caja el botón para no pedir CAE en esa venta. */
+  permitirSaltearCae: boolean;
 };
 
 const VACIO: ArcaConfig = {
@@ -27,6 +31,8 @@ const VACIO: ArcaConfig = {
   cert: "",
   key: "",
   topeMensual: 0,
+  modoCae: "todos",
+  permitirSaltearCae: false,
 };
 
 function numero(valor: unknown, base: number, min: number, max: number) {
@@ -49,6 +55,11 @@ export function normalizarArca(raw: Partial<ArcaConfig> | null | undefined): Arc
     cert: String(raw?.cert ?? "").trim(),
     key: String(raw?.key ?? "").trim(),
     topeMensual: Math.round(numero(raw?.topeMensual, 0, 0, 99_999_999_999)),
+    modoCae:
+      raw?.modoCae === "solo_electronicos" || raw?.modoCae === "tope_sigue_electronicos"
+        ? raw.modoCae
+        : "todos",
+    permitirSaltearCae: raw?.permitirSaltearCae === true,
   };
 }
 

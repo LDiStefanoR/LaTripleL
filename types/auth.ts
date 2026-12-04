@@ -1,4 +1,4 @@
-export type RolUsuario = "admin" | "cliente" | "caja";
+export type RolUsuario = "admin" | "cliente" | "caja" | "franquiciado";
 
 export type EstadoCuenta = "pendiente" | "activa" | "rechazada";
 
@@ -39,6 +39,8 @@ export type SesionPublica = {
   tipoCuenta?: TipoCuentaCliente;
   /** Descuento propio de la ficha. En el catálogo reemplaza al general. */
   descuento?: number;
+  /** Local de la franquicia. Vacío en administración y en la caja central. */
+  franquiciaId?: string;
 };
 
 export type Usuario = SesionPublica & {
@@ -50,7 +52,25 @@ export type Usuario = SesionPublica & {
   notaInterna?: string;
   /** Partes del menú de caja. Si no está, un empleado ve todo menos Deudas. */
   permisosCaja?: string[];
+  /** Si es franquiciado, es su propio id. Si es su empleado, el id del franquiciado. */
+  franquiciaId?: string;
+  reglasEmpleado?: ReglasEmpleado;
   creadoEn: string;
+};
+
+export type ReglasEmpleado = {
+  /** No puede dejar ventas en deuda ni cobrar cuentas. */
+  impedirCobrarDeudas: boolean;
+  /** Ve un aviso cuando su acción queda registrada como incidencia. */
+  mostrarIncidencias: boolean;
+  /** Puede sacar un producto ya cargado en la venta. */
+  puedeBorrarLinea: boolean;
+  /** Puede cobrarse a sí mismo, con el descuento de su ficha de cliente. */
+  puedeDescontarse: boolean;
+  /** Ficha de cliente que es este mismo empleado. Vacío si no tiene. */
+  clientePropioId: string;
+  /** Fichas de cliente que este empleado no puede cobrar. */
+  clientesBloqueados: string[];
 };
 
 export type UsuarioPublico = Omit<Usuario, "passwordHash">;

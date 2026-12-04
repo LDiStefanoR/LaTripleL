@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import {
   anularVentaCaja,
   devolverVentaCaja,
@@ -20,7 +21,7 @@ import { registrarRetiro } from "@/lib/retiros-caja";
 import { puedeCobrar } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
 import { nombreVisible } from "@/lib/venta-texto";
-import { descuentoFicha, listarUsuarios, normalizarEmail } from "@/lib/usuarios";
+import { descuentoFicha, listarUsuarios, normalizarEmail, reglasEmpleadoDe } from "@/lib/usuarios";
 
 export type EstadoCaja = {
   error?: string;
@@ -64,16 +65,39 @@ async function empleadoDeTurno(form: FormData) {
   }
   const usuarios = await listarUsuarios();
   const id = String(form.get("empleadoId") ?? "").trim();
-  const porId = usuarios.find((u) => u.id === id && (u.rol === "caja" || u.rol === "admin"));
+  const operativo = (rol: string) => rol === "caja" || rol === "admin" || rol === "franquiciado";
+  const porId = usuarios.find((u) => u.id === id && operativo(u.rol));
   const porSesion = usuarios.find(
-    (u) => normalizarEmail(u.email) === normalizarEmail(sesion.email) && (u.rol === "caja" || u.rol === "admin"),
+    (u) => normalizarEmail(u.email) === normalizarEmail(sesion.email) && operativo(u.rol),
   );
   const elegido = porSesion ?? porId;
   if (!elegido) return { error: "Tu cuenta no está habilitada como empleado de caja." as const };
   return {
     empleado: nombreVisible({ nombre: elegido.nombre, apellido: elegido.perfil?.apellido }),
     empleadoEmail: elegido.email,
+    empleadoId: elegido.id,
+    reglas: reglasEmpleadoDe(elegido.reglasEmpleado),
   };
+}
+
+function bloqueoDeCobro(turno: { empleadoId: string; empleadoEmail: string; reglas: ReturnType<typeof reglasEmpleadoDe> }, form: FormData) {
+  if (turno.reglas.impedirCobrarDeudas && String(form.get("formaPago") ?? "") === "deuda") {
+    return "No podés cobrar deudas.";
+  }
+  const clienteId = String(form.get("clienteId") ?? "");
+  const email = normalizarEmail(String(form.get("email") ?? ""));
+  const esElMismo =
+    (clienteId && clienteId === turno.empleadoId) ||
+    (clienteId && turno.reglas.clientePropioId && clienteId === turno.reglas.clientePropioId) ||
+    (email.includes("@") && email === normalizarEmail(turno.empleadoEmail));
+  if (esElMismo && !turno.reglas.puedeDescontarse) {
+    return "No podés cobrarte a vos mismo. Administración puede habilitar el descuento de tu ficha.";
+  }
+  if (esElMismo) return null;
+  if (clienteId && turno.reglas.clientesBloqueados.includes(clienteId)) {
+    return "Ese cliente está bloqueado para tu usuario.";
+  }
+  return null;
 }
 
 async function descuentoDeEmail(email: string) {
@@ -133,27 +157,33 @@ export async function cobrarVenta(form: FormData): Promise<EstadoCaja> {
   if (!sesion) return { error: "Solo caja o administración pueden cobrar." };
   const turno = await empleadoDeTurno(form);
   if ("error" in turno) return { error: turno.error };
+  const bloqueo = bloqueoDeCobro(turno, form);
+  if (bloqueo) return { error: bloqueo };
   const armado = await lineasCobradas(form);
   if ("error" in armado) return { error: armado.error };
   const { lineas } = armado;
   const pedido = String(form.get("formaPago") ?? "").trim();
   const total = lineas.reduce((suma, l) => suma + l.precio * l.cantidad, 0);
+  const medios = await leerMediosPago();
+  const medio = medios.find(
+    (m) => m.id === pedido || m.nombre.toLowerCase() === pedido.toLowerCase(),
+  );
   let formaPago = pedido;
-  if (pedido === "mixto") {
+  if (medio?.mixto || pedido === "mixto") {
     const efectivo = Math.round(Number(String(form.get("efectivoMixto") ?? "").replace(/\D/g, ""))) || 0;
-    const transferencia = Math.round(Number(String(form.get("transferenciaMixto") ?? "").replace(/\D/g, ""))) || 0;
-    if (efectivo < 1 || transferencia < 1) {
-      return { error: "En el pago mixto cargá efectivo y transferencia." };
+    const electronico = Math.round(Number(String(form.get("transferenciaMixto") ?? "").replace(/\D/g, ""))) || 0;
+    if (efectivo < 0 || electronico < 0) {
+      return { error: "Los importes del pago mixto no pueden ser negativos." };
     }
-    if (efectivo + transferencia !== total) {
-      return { error: "Efectivo más transferencia tiene que dar el total de la venta." };
+    if (total > 0 && (efectivo < 1 || electronico < 1)) {
+      return { error: "En el pago mixto cargá cuánto entra en efectivo y cuánto en electrónico." };
     }
-    formaPago = `Efectivo ${formatoPesos(efectivo)} + Transferencia ${formatoPesos(transferencia)}`;
+    if (efectivo + electronico !== total) {
+      return { error: "Efectivo más electrónico tiene que dar el total de la venta." };
+    }
+    const nombre = medio?.nombre ?? "Pago mixto";
+    formaPago = `${nombre}: efectivo ${formatoPesos(efectivo)} + electrónico ${formatoPesos(electronico)}`;
   } else {
-    const medios = await leerMediosPago();
-    const medio = medios.find(
-      (m) => m.id === pedido || m.nombre.toLowerCase() === pedido.toLowerCase(),
-    );
     if (!medio) return { error: "Esa forma de pago no está cargada en mantenimiento." };
     formaPago = medio.nombre;
   }
@@ -164,32 +194,49 @@ export async function cobrarVenta(form: FormData): Promise<EstadoCaja> {
     clienteId: String(form.get("clienteId") ?? ""),
     formaPago,
     lineas,
+    omitirCae: String(form.get("omitirCae") ?? "") === "1",
+    franquiciaId: String(form.get("franquiciaId") ?? ""),
   });
   if ("error" in resultado) return { error: resultado.error };
-  const { facturarVentaCaja } = await import("@/lib/arca-caja");
-  await facturarVentaCaja(resultado.venta.id, String(form.get("documento") ?? ""));
-  const { buscarVentaCaja } = await import("@/lib/caja");
-  const fiscal = (await buscarVentaCaja(resultado.venta.id))?.fiscal;
+  const ventaId = resultado.venta.id;
+  const documento = String(form.get("documento") ?? "");
+  after(() => facturarVentaCajaEnSegundoPlano(ventaId, documento));
   const avisoWeb = await cerrarPedidoWeb(form);
   revalidar();
-  const arcaTxt = fiscal?.cae
-    ? ` CAE ${fiscal.cae} · ${fiscal.numeroTxt}.`
-    : fiscal?.error
-      ? ` Ticket interno: ${fiscal.error}`
-      : "";
   return {
-    ok: `Factura ${resultado.venta.numero} lista. Total $${resultado.venta.total.toLocaleString("es-AR")}.${arcaTxt}${avisoWeb}`,
-    ventaId: resultado.venta.id,
+    ok: `Factura ${resultado.venta.numero} lista. Total $${resultado.venta.total.toLocaleString("es-AR")}. El CAE se cierra en segundo plano.${avisoWeb}`,
+    ventaId,
     numero: resultado.venta.numero,
-    fiscal: fiscal
-      ? {
-          estado: fiscal.estado,
-          cae: fiscal.cae,
-          caeVto: fiscal.caeVto,
-          numeroTxt: fiscal.numeroTxt,
-          error: fiscal.error,
-        }
-      : undefined,
+  };
+}
+
+async function facturarVentaCajaEnSegundoPlano(ventaId: string, documento: string) {
+  try {
+    const { facturarVentaCaja } = await import("@/lib/arca-caja");
+    await facturarVentaCaja(ventaId, documento);
+  } catch (error) {
+    console.error("[caja] No se pudo cerrar el CAE en segundo plano", error);
+  }
+}
+
+export async function estadoFiscalVenta(ventaId: string): Promise<{
+  estado?: string;
+  cae?: string;
+  caeVto?: string;
+  numeroTxt?: string;
+  error?: string;
+} | undefined> {
+  const sesion = await exigirCaja();
+  if (!sesion || !ventaId) return undefined;
+  const { buscarVentaCaja } = await import("@/lib/caja");
+  const fiscal = (await buscarVentaCaja(ventaId))?.fiscal;
+  if (!fiscal) return undefined;
+  return {
+    estado: fiscal.estado,
+    cae: fiscal.cae,
+    caeVto: fiscal.caeVto,
+    numeroTxt: fiscal.numeroTxt,
+    error: fiscal.error,
   };
 }
 
@@ -203,6 +250,9 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
   }
   const turno = await empleadoDeTurno(form);
   if ("error" in turno) return { error: turno.error };
+  if (turno.reglas.impedirCobrarDeudas) return { error: "No podés cobrar deudas." };
+  const bloqueo = bloqueoDeCobro(turno, form);
+  if (bloqueo) return { error: bloqueo };
   const armado = await lineasCobradas(form);
   if ("error" in armado) return { error: armado.error };
   const { lineas } = armado;
@@ -215,8 +265,9 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
     lineas,
   });
   if ("error" in resultado) return { error: resultado.error };
-  const { facturarVentaCaja } = await import("@/lib/arca-caja");
-  await facturarVentaCaja(resultado.venta.id, String(form.get("documento") ?? ""));
+  after(() =>
+    facturarVentaCajaEnSegundoPlano(resultado.venta.id, String(form.get("documento") ?? "")),
+  );
 
   const cuentas = await leerCuentas();
   const emailNorm = normalizarEmail(email);

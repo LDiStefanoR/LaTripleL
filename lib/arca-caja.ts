@@ -1,5 +1,6 @@
 import { CBTE, emitirCae, tipoFactura, tipoNotaCredito, ArcaError } from "@/lib/arca";
-import { arcaListo, leerArcaConfig } from "@/lib/arca-config";
+import { arcaListo, leerArcaConfig, type ArcaConfig } from "@/lib/arca-config";
+import { leerMediosPago, type MedioPago } from "@/lib/medios-pago";
 import { hoyArgentina, leerVentasCaja, type FiscalCaja, type VentaCaja } from "@/lib/caja";
 import { escribirJsonData } from "@/lib/data-fs";
 
@@ -36,6 +37,8 @@ export async function resumenArcaOperativo() {
       certOk: cfg.cert.includes("BEGIN CERTIFICATE"),
       keyOk: cfg.key.includes("PRIVATE KEY"),
       topeMensual: cfg.topeMensual,
+      modoCae: cfg.modoCae,
+      permitirSaltearCae: cfg.permitirSaltearCae,
       listo: arcaListo(cfg),
     },
     mes,
@@ -45,6 +48,40 @@ export async function resumenArcaOperativo() {
     notas,
     topeAlcanzado,
   };
+}
+
+function esElectronico(formaPago: string, medios: MedioPago[]) {
+  const texto = formaPago.toLowerCase();
+  if (texto.includes("electrónico") || texto.includes("electronico")) return true;
+  const medio = medios.find(
+    (m) => texto === m.nombre.toLowerCase() || texto.startsWith(`${m.nombre.toLowerCase()}:`),
+  );
+  if (medio?.mixto || medio?.electronico) return true;
+  if (medio?.efectivo) return false;
+  return /transfer|tarjeta|d[eé]bito|qr|mercado/.test(texto);
+}
+
+async function decidirCae(cfg: ArcaConfig, venta: VentaCaja, ventas: VentaCaja[]) {
+  if (venta.omitirCae && cfg.permitirSaltearCae) {
+    return { estado: "omitido" as const, error: "Esta venta se registró sin CAE." };
+  }
+  const medios = await leerMediosPago();
+  const electronico = esElectronico(venta.formaPago, medios);
+  if (cfg.modoCae === "solo_electronicos" && !electronico) {
+    return { estado: "omitido" as const, error: "Contado sin CAE: solo se facturan medios electrónicos y mixtos." };
+  }
+  const mes = hoyArgentina().slice(0, 7);
+  const pasaTope = cfg.topeMensual > 0 && facturadoMes(ventas, mes) + venta.total > cfg.topeMensual;
+  if (pasaTope && cfg.modoCae === "tope_sigue_electronicos") {
+    if (!electronico) {
+      return { estado: "tope" as const, error: "Tope alcanzado: el contado queda sin CAE. Lo electrónico se sigue facturando." };
+    }
+    return null;
+  }
+  if (pasaTope) {
+    return { estado: "tope" as const, error: "Se alcanzó el tope mensual de CAE. El ticket quedó registrado en caja." };
+  }
+  return null;
 }
 
 function omitido(motivo: FiscalCaja["estado"], error?: string): FiscalCaja {
@@ -71,9 +108,9 @@ export async function facturarVentaCaja(ventaId: string, documento = "") {
     await guardar(ventas);
     return;
   }
-  const mes = hoyArgentina().slice(0, 7);
-  if (cfg.topeMensual > 0 && facturadoMes(ventas, mes) + venta.total > cfg.topeMensual) {
-    venta.fiscal = omitido("tope", "Se alcanzó el tope mensual de CAE. El ticket quedó registrado en caja.");
+  const decision = await decidirCae(cfg, venta, ventas);
+  if (decision) {
+    venta.fiscal = omitido(decision.estado, decision.error);
     await guardar(ventas);
     return;
   }

@@ -35,6 +35,13 @@ export async function guardarArcaCaja(form: FormData): Promise<EstadoArca> {
     ivaAlicuota: Number(String(form.get("ivaAlicuota") ?? "21").replace(",", ".")),
     preciosConIva: String(form.get("preciosConIva") ?? "1") === "1",
     topeMensual: Number(String(form.get("topeMensual") ?? "0").replace(/\D/g, "")),
+    permitirSaltearCae: String(form.get("permitirSaltearCae") ?? "") === "1",
+    modoCae:
+      String(form.get("modoCae") ?? "") === "solo_electronicos"
+        ? "solo_electronicos"
+        : String(form.get("modoCae") ?? "") === "tope_sigue_electronicos"
+          ? "tope_sigue_electronicos"
+          : "todos",
   };
   const cert = String(form.get("cert") ?? "").trim();
   const key = String(form.get("key") ?? "").trim();

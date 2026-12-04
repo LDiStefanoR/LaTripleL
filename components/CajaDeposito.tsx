@@ -20,6 +20,8 @@ import {
   generarPedidoProveedor,
   recepcionarPedidoCaja,
   guardarMedioPagoCaja,
+  guardarOpcionesProductosCaja,
+  borrarEmpleadoCaja,
   guardarProveedorCaja,
   quitarMedioPagoCaja,
   quitarPedidoCaja,
@@ -30,6 +32,7 @@ import {
   type EstadoDeposito,
 } from "@/app/acciones/deposito";
 import { guardarDatosLocal, leerDatosLocal } from "@/app/acciones/local";
+import { guardarConfigArqueoCaja } from "@/app/acciones/turno";
 import { CajaArca, type ResumenArcaVista } from "@/components/CajaArca";
 import { DEMORA_ENTREGA_BASE, type DatosLocal } from "@/lib/datos-local";
 import { AdminImagesForm } from "@/components/AdminImagesForm";
@@ -55,6 +58,15 @@ export type PersonaCaja = {
   codigo: string;
   email: string;
   rol: string;
+  franquiciaId?: string;
+  reglasEmpleado?: {
+    impedirCobrarDeudas: boolean;
+    mostrarIncidencias: boolean;
+    puedeBorrarLinea: boolean;
+    puedeDescontarse: boolean;
+    clientePropioId?: string;
+    clientesBloqueados: string[];
+  };
   telefono: string;
   direccion: string;
   cumpleanos: string;
@@ -103,7 +115,7 @@ export type DeudaCaja = {
 };
 
 type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "inventario";
-type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local" | "arca";
+type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local" | "arca" | "arqueo";
 type ModoDeposito = "stock" | "mantenimiento" | "clientes" | "productos";
 
 const BOTON = caja.botonAlto;
@@ -133,6 +145,11 @@ export function CajaDeposito({
   ajustePorSeccion,
   mediosPago,
   arca,
+  permitirVentaSinStock = false,
+  mostrarStockEnCaja = true,
+  franquiciaId = "",
+  exigirArqueo = false,
+  billetesArqueo = [100, 200, 500, 1000, 2000, 10000, 20000],
   onSalir,
 }: {
   modo: ModoDeposito;
@@ -158,6 +175,11 @@ export function CajaDeposito({
   ajustePorSeccion: Record<string, number>;
   mediosPago: MedioPago[];
   arca?: ResumenArcaVista | null;
+  permitirVentaSinStock?: boolean;
+  mostrarStockEnCaja?: boolean;
+  franquiciaId?: string;
+  exigirArqueo?: boolean;
+  billetesArqueo?: number[];
   onSalir: () => void;
 }) {
   const router = useRouter();
@@ -212,6 +234,7 @@ export function CajaDeposito({
         onRegularizar={() => setStock("regularizar")}
         onInventario={() => setStock("inventario")}
         onSalir={onSalir}
+        ocultarProveedor={!esAdmin && Boolean(franquiciaId)}
       />
     );
   }
@@ -302,23 +325,36 @@ export function CajaDeposito({
         <h2 className="font-display text-3xl font-bold">Mantenimiento</h2>
         {aviso}
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          {esAdmin && (
+          {(esAdmin || franquiciaId) && (
             <button type="button" className={BOTON} onClick={() => setMant("empleados")}>
               Empleados
             </button>
           )}
-          <button type="button" className={BOTON} onClick={() => setMant("proveedores")}>
-            Proveedores
-          </button>
-          <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
-            Secciones
-          </button>
-          <button type="button" className={BOTON} onClick={() => setMant("pagos")}>
-            Medios de pago
-          </button>
-          <button type="button" className={BOTON} onClick={() => setMant("local")}>
-            Datos del local
-          </button>
+          {esAdmin && (
+            <button type="button" className={BOTON} onClick={() => setMant("proveedores")}>
+              Proveedores
+            </button>
+          )}
+          {!franquiciaId && (
+            <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
+              Secciones
+            </button>
+          )}
+          {!franquiciaId && (
+            <button type="button" className={BOTON} onClick={() => setMant("pagos")}>
+              Medios de pago
+            </button>
+          )}
+          {!franquiciaId && (
+            <button type="button" className={BOTON} onClick={() => setMant("productos")}>
+              Productos
+            </button>
+          )}
+          {!franquiciaId && (
+            <button type="button" className={BOTON} onClick={() => setMant("local")}>
+              Datos del local
+            </button>
+          )}
           {esAdmin && (
             <button type="button" className={BOTON} onClick={() => setMant("catalogo")}>
               Catálogo web
@@ -334,9 +370,16 @@ export function CajaDeposito({
               Envío a domicilio
             </button>
           )}
-          <button type="button" className={BOTON} onClick={() => setMant("arca")}>
-            ARCA
-          </button>
+          {!franquiciaId && (
+            <button type="button" className={BOTON} onClick={() => setMant("arca")}>
+              ARCA
+            </button>
+          )}
+          {esAdmin && (
+            <button type="button" className={BOTON} onClick={() => setMant("arqueo")}>
+              Apertura y cierre de caja
+            </button>
+          )}
         </div>
         <button type="button" className={`${BOTON} mt-8`} onClick={onSalir}>
           Salir
@@ -347,6 +390,38 @@ export function CajaDeposito({
 
   if (mant === "envio") {
     return <EnvioDomicilio escala={envio} onVolver={() => setMant("menu")} />;
+  }
+
+  if (mant === "arqueo") {
+    return (
+      <form
+        className="mx-auto grid max-w-xl gap-4 px-4 py-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run(() => guardarConfigArqueoCaja(new FormData(e.currentTarget)));
+        }}
+      >
+        <h2 className="font-display text-3xl font-bold">Apertura y cierre</h2>
+        <label className="flex items-center gap-2 text-sm font-bold">
+          <input type="checkbox" name="exigir" value="1" defaultChecked={exigirArqueo} />
+          Pedir apertura y cierre de caja
+        </label>
+        <label className="text-sm font-bold">
+          Billetes, separados por coma
+          <input name="billetes" defaultValue={billetesArqueo.join(", ")} className={`${CAMPO} mt-1`} />
+        </label>
+        <p className="text-sm text-neutral-600">
+          Hoy arrancan en 100, 200, 500, 1000, 2000, 10000 y 20000. Si salen billetes nuevos, cambialos acá.
+        </p>
+        {aviso}
+        <button type="submit" disabled={pending} className={caja.primario}>
+          Guardar
+        </button>
+        <button type="button" className={BOTON} onClick={() => setMant("menu")}>
+          Volver
+        </button>
+      </form>
+    );
   }
 
   if (mant === "arca") {
@@ -414,6 +489,15 @@ export function CajaDeposito({
   if (mant === "productos") {
     return (
       <div className="px-3 py-4">
+        {modo === "mantenimiento" && (
+          <OpcionesProductosCaja
+            permitirVentaSinStock={permitirVentaSinStock}
+            mostrarStockEnCaja={mostrarStockEnCaja}
+            pending={pending}
+            aviso={aviso}
+            onGuardar={(data) => run(() => guardarOpcionesProductosCaja(data))}
+          />
+        )}
         <AdminImagesForm
           productos={fichaProductos}
           rubros={fichaRubros}
@@ -539,14 +623,30 @@ export function CajaDeposito({
 
   return (
     <EmpleadosCaja
-      personas={personas.filter((p) => p.rol === "caja" || p.rol === "admin")}
+      personas={personas.filter((p) =>
+        franquiciaId
+          ? p.franquiciaId === franquiciaId || p.id === franquiciaId
+          : p.rol === "caja" || p.rol === "admin" || p.rol === "franquiciado",
+      )}
       aviso={aviso}
       pending={pending}
+      esAdmin={esAdmin}
       onVolver={() => {
         setMensaje(null);
         setMant("menu");
       }}
-      onCrear={(data) => run(() => cargarEmpleadoCaja(data))}
+      onCrear={(data) =>
+        new Promise((resolve) => {
+          start(async () => {
+            const resultado = await cargarEmpleadoCaja(data);
+            setMensaje(resultado);
+            if (resultado?.ok) router.refresh();
+            resolve(resultado);
+          });
+        })
+      }
+      onBorrar={(data) => run(() => borrarEmpleadoCaja(data))}
+      clientes={personas.filter((p) => p.rol === "cliente")}
       onPermisos={(data) => run(() => guardarPermisosEmpleadoCaja(data))}
     />
   );
@@ -575,21 +675,28 @@ function EmpleadosCaja({
   personas,
   aviso,
   pending,
+  esAdmin,
+  clientes,
   onVolver,
   onCrear,
+  onBorrar,
   onPermisos,
 }: {
   personas: PersonaCaja[];
   aviso: ReactNode;
   pending: boolean;
+  esAdmin: boolean;
+  clientes: PersonaCaja[];
   onVolver: () => void;
-  onCrear: (data: FormData) => void;
+  onCrear: (data: FormData) => Promise<EstadoDeposito | null | void>;
+  onBorrar: (data: FormData) => void;
   onPermisos: (data: FormData) => void;
 }) {
   const [editando, setEditando] = useState<string | null>(null);
   const elegido = personas.find((p) => p.id === editando) ?? null;
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
+      <CargaPorcentaje activo={pending} />
       <h2 className="font-display text-2xl font-bold">Empleados</h2>
       <p className="mt-1 text-sm">Entran con el mail o el teléfono y el PIN. Marcá qué partes del menú de caja pueden tocar.</p>
       <div className="mt-3">{aviso}</div>
@@ -597,7 +704,10 @@ function EmpleadosCaja({
         className={`${caja.panel} mt-4 grid gap-3 p-4`}
         onSubmit={(e) => {
           e.preventDefault();
-          onCrear(new FormData(e.currentTarget));
+          const form = e.currentTarget;
+          void onCrear(new FormData(form)).then((resultado) => {
+            if (resultado?.ok) form.reset();
+          });
         }}
       >
         <div className="grid gap-2 sm:grid-cols-2">
@@ -606,6 +716,15 @@ function EmpleadosCaja({
           <CampoLocal nombre="email" etiqueta="Mail" defaultValue="" />
           <CampoLocal nombre="pin" etiqueta="PIN" defaultValue="" required />
         </div>
+        {esAdmin && (
+          <label className="text-sm font-bold">
+            Rol
+            <select name="rol" defaultValue="caja" className={`${CAMPO} mt-1`}>
+              <option value="caja">Empleado de caja</option>
+              <option value="franquiciado">Franquiciado</option>
+            </select>
+          </label>
+        )}
         <PermisosMenu elegidos={["venta", "listados", "stock", "clientes", "productos"]} />
         <button type="submit" disabled={pending} className={caja.primario}>
           {pending ? "Guardando…" : "Cargar empleado"}
@@ -620,15 +739,36 @@ function EmpleadosCaja({
                 <div>
                   <p className="font-black">{p.nombre}</p>
                   <p className="text-xs text-neutral-600">
-                    {p.rol === "admin" ? "Administración · todo el menú" : permisos.map((permiso) => ETIQUETA_PERMISO_CAJA[permiso]).join(" · ")}
+                    {p.rol === "admin"
+                      ? "Administración · todo el menú"
+                      : p.rol === "franquiciado"
+                        ? "Franquiciado · su caja, su stock y sus pedidos"
+                        : permisos.map((permiso) => ETIQUETA_PERMISO_CAJA[permiso]).join(" · ")}
                   </p>
                   <p className="text-xs text-neutral-500">{p.telefono || p.email}</p>
                 </div>
-                {p.rol === "caja" && (
-                  <button type="button" className={caja.boton} onClick={() => setEditando(editando === p.id ? null : p.id)}>
-                    Permisos
-                  </button>
-                )}
+                <div className="flex shrink-0 gap-2">
+                  {esAdmin && (p.rol === "caja" || p.rol === "franquiciado") && (
+                    <button type="button" className={caja.boton} onClick={() => setEditando(editando === p.id ? null : p.id)}>
+                      Editar
+                    </button>
+                  )}
+                  {p.rol === "caja" && (
+                    <button
+                      type="button"
+                      disabled={pending}
+                      className="text-sm font-bold text-cape disabled:opacity-40"
+                      onClick={() => {
+                        if (!window.confirm(`¿Borrar a ${p.nombre}? Las ventas que ya hizo quedan en el historial.`)) return;
+                        const data = new FormData();
+                        data.set("id", p.id);
+                        onBorrar(data);
+                      }}
+                    >
+                      Borrar
+                    </button>
+                  )}
+                </div>
               </div>
               {elegido?.id === p.id && (
                 <form
@@ -639,9 +779,55 @@ function EmpleadosCaja({
                   }}
                 >
                   <input type="hidden" name="id" value={p.id} />
-                  <PermisosMenu elegidos={permisos} />
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <CampoLocal nombre="nombre" etiqueta="Nombre" defaultValue={p.nombre} required />
+                    <CampoLocal nombre="telefono" etiqueta="Teléfono" defaultValue={p.telefono} />
+                    <CampoLocal nombre="email" etiqueta="Mail o usuario" defaultValue={p.email.includes("@caja.latriplel") ? "" : p.email} />
+                    <CampoLocal nombre="pin" etiqueta="Nueva clave (vacío no cambia)" defaultValue="" />
+                  </div>
+                  {p.rol === "caja" && <PermisosMenu elegidos={permisos} />}
+                  <fieldset className="grid gap-2 sm:grid-cols-2">
+                    <legend className="mb-1 text-sm font-black">Reglas de cobro</legend>
+                    <label className="flex items-center gap-2 text-sm font-bold">
+                      <input type="checkbox" name="impedirCobrarDeudas" value="1" defaultChecked={p.reglasEmpleado?.impedirCobrarDeudas} />
+                      Impedir cobrar deudas
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-bold">
+                      <input type="checkbox" name="puedeBorrarLinea" value="1" defaultChecked={p.reglasEmpleado?.puedeBorrarLinea !== false} />
+                      Puede borrar un producto de la venta
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-bold">
+                      <input type="checkbox" name="mostrarIncidencias" value="1" defaultChecked={p.reglasEmpleado?.mostrarIncidencias} />
+                      Mostrar incidencias generadas de caja
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-bold">
+                      <input type="checkbox" name="puedeDescontarse" value="1" defaultChecked={p.reglasEmpleado?.puedeDescontarse} />
+                      Puede cobrarse a sí mismo con descuento
+                    </label>
+                  </fieldset>
+                  <label className="text-sm font-bold">
+                    Su ficha de cliente
+                    <select name="clientePropio" defaultValue={p.reglasEmpleado?.clientePropioId ?? ""} className={`${CAMPO} mt-1`}>
+                      <option value="">No es cliente</option>
+                      {clientes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.nombre} {c.apellido}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="text-sm font-bold">
+                    Clientes que no puede cobrar
+                    <select name="clienteBloqueado" multiple defaultValue={p.reglasEmpleado?.clientesBloqueados ?? []} className={`${CAMPO} mt-1 h-28`}>
+                      {clientes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.nombre} {c.apellido}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button type="submit" disabled={pending} className={caja.primario}>
-                    Guardar permisos
+                    Guardar usuario y permisos
                   </button>
                 </form>
               )}
@@ -953,7 +1139,7 @@ function DatosDelLocal({ onVolver }: { onVolver: () => void }) {
         <CampoLocal nombre="horarios" etiqueta="Horarios" defaultValue={datos.horarios} ancho />
         <CampoLocal nombre="alias" etiqueta="Alias de transferencia" defaultValue={datos.alias} />
         <CampoLocal nombre="cbu" etiqueta="CBU" defaultValue={datos.cbu} />
-        <CampoLocal nombre="titular" etiqueta="Titular" defaultValue={datos.titular} />
+        <CampoLocal nombre="titular" etiqueta="Nombre del titular" defaultValue={datos.titular} />
         <CampoLocal nombre="banco" etiqueta="Banco" defaultValue={datos.banco} />
         <CampoLocal
           nombre="demoraEntrega"
@@ -1282,6 +1468,76 @@ function DescuentoClientes({
   );
 }
 
+function CargaPorcentaje({ activo }: { activo: boolean }) {
+  const [pct, setPct] = useState(8);
+  useEffect(() => {
+    if (!activo) return;
+    setPct(8);
+    const id = window.setInterval(() => {
+      setPct((n) => (n >= 92 ? n : Math.min(92, n + Math.max(1, Math.round((92 - n) / 6)))));
+    }, 160);
+    return () => window.clearInterval(id);
+  }, [activo]);
+  if (!activo) return null;
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4">
+      <div className="w-full max-w-sm rounded-3xl bg-white px-6 py-7 text-center shadow-2xl">
+        <p className="font-display text-5xl font-bold text-movipack">{pct}%</p>
+        <p className="mt-1 text-sm font-bold text-neutral-700">Procesando</p>
+        <div className="mt-4 h-2 overflow-hidden rounded-full bg-neutral-200">
+          <div className="h-full rounded-full bg-movipack" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OpcionesProductosCaja({
+  permitirVentaSinStock,
+  mostrarStockEnCaja,
+  pending,
+  aviso,
+  onGuardar,
+}: {
+  permitirVentaSinStock: boolean;
+  mostrarStockEnCaja: boolean;
+  pending: boolean;
+  aviso: ReactNode;
+  onGuardar: (data: FormData) => void;
+}) {
+  return (
+    <form
+      key={`${permitirVentaSinStock}-${mostrarStockEnCaja}`}
+      className={`${caja.panel} mb-4 grid gap-3 p-4`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onGuardar(new FormData(e.currentTarget));
+      }}
+    >
+      <div>
+        <p className={caja.kicker}>Mantenimiento</p>
+        <h2 className="font-display text-2xl font-bold">Opciones de productos</h2>
+        <p className="mt-1 text-sm text-neutral-600">
+          Estas opciones valen para toda la caja. El stock de la línea lo ve quien arma el comprobante. El ticket del cliente no lo imprime.
+        </p>
+      </div>
+      {aviso}
+      <CargaPorcentaje activo={pending} />
+      <label className="flex items-start gap-2 text-sm font-bold">
+        <input type="checkbox" name="permitirVentaSinStock" value="1" defaultChecked={permitirVentaSinStock} className="mt-1 h-4 w-4" />
+        <span>Permitir ventas con stock 0. El historial puede quedar en negativo.</span>
+      </label>
+      <label className="flex items-start gap-2 text-sm font-bold">
+        <input type="checkbox" name="mostrarStockEnCaja" value="1" defaultChecked={mostrarStockEnCaja} className="mt-1 h-4 w-4" />
+        <span>Mostrar el stock de los productos en caja.</span>
+      </label>
+      <button type="submit" disabled={pending} className={caja.primario}>
+        {pending ? "Guardando…" : "Guardar opciones"}
+      </button>
+    </form>
+  );
+}
+
 function MediosPago({
   medios,
   pending,
@@ -1302,7 +1558,7 @@ function MediosPago({
       <p className={caja.kicker}>Mantenimiento</p>
       <h2 className="font-display text-3xl font-bold">Medios de pago</h2>
       <p className="mt-2 text-sm text-neutral-600">
-        Estos botones aparecen al cobrar. El marcado como efectivo pide con cuánto paga el cliente y muestra el vuelto. Contado es el efectivo inicial.
+        Estos botones aparecen al cobrar. El marcado como efectivo pide con cuánto paga el cliente y muestra el vuelto. El pago mixto pide cuánto entra en efectivo y cuánto en electrónico, y la diferencia cierra el total.
       </p>
       <div className="mt-4">{aviso}</div>
       <form
@@ -1318,10 +1574,20 @@ function MediosPago({
           Nombre
           <input name="nombre" required minLength={2} placeholder="Ej: Transferencia" className={`${CAMPO} mt-1`} />
         </label>
-        <label className="flex items-end gap-2 pb-2 text-sm font-bold">
-          <input type="checkbox" name="efectivo" value="1" className="mb-3 h-4 w-4" />
-          Efectivo
-        </label>
+        <div className="flex flex-wrap items-end gap-4 pb-2">
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" name="efectivo" value="1" className="h-4 w-4" />
+            Efectivo
+          </label>
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" name="mixto" value="1" className="h-4 w-4" />
+            Pago mixto
+          </label>
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" name="electronico" value="1" className="h-4 w-4" />
+            Electrónico
+          </label>
+        </div>
         <div className="flex gap-2 sm:col-span-2">
           <button type="submit" disabled={pending} className={caja.primario}>
             {pending ? "Guardando…" : "Agregar"}
@@ -1337,6 +1603,12 @@ function MediosPago({
             <span className="min-w-0 flex-1 font-bold">{medio.nombre}</span>
             {medio.efectivo && (
               <span className="rounded-full bg-confetti/40 px-2 py-1 text-xs font-bold">Efectivo</span>
+            )}
+            {medio.mixto && (
+              <span className="rounded-full bg-movipack/15 px-2 py-1 text-xs font-bold text-movipack">Mixto</span>
+            )}
+            {medio.electronico && !medio.mixto && (
+              <span className="rounded-full bg-neutral-100 px-2 py-1 text-xs font-bold">Electrónico</span>
             )}
             <button
               type="button"
@@ -1467,8 +1739,8 @@ function Secciones({
                     onClick={() => {
                       const ok = window.confirm(
                         cantidad > 0
-                          ? `¿Eliminar la sección "${rubro.etiqueta}"? ${cantidad} producto${cantidad === 1 ? "" : "s"} van a pasar a Varios.`
-                          : `¿Eliminar la sección "${rubro.etiqueta}"?`,
+                          ? `¿Eliminar la sección "${rubro.etiqueta}"? ${cantidad} producto${cantidad === 1 ? "" : "s"} van a pasar a Varios. El historial de ventas no se toca.`
+                          : `¿Eliminar la sección "${rubro.etiqueta}"? El historial de ventas no se toca.`,
                       );
                       if (!ok) return;
                       const data = new FormData();

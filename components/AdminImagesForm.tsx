@@ -50,6 +50,7 @@ export function AdminImagesForm({
 }: Props) {
   const router = useRouter();
   const [seccionFiltro, setSeccionFiltro] = useState("todas");
+  const [soloSinFoto, setSoloSinFoto] = useState(false);
   const [paginaSeccion, setPaginaSeccion] = useState(0);
   const [mensaje, setMensaje] = useState<{ ok?: string; error?: string } | null>(null);
   const [barrasAbiertas, setBarrasAbiertas] = useState(false);
@@ -81,9 +82,10 @@ export function AdminImagesForm({
   const listado = useMemo(() => {
     return productos
       .filter((p) => seccionFiltro === "todas" || p.seccion === seccionFiltro)
+      .filter((p) => !soloSinFoto || !p.imagen?.trim())
       .slice()
       .sort((a, b) => a.codigo.localeCompare(b.codigo, "es", { numeric: true }));
-  }, [productos, seccionFiltro]);
+  }, [productos, seccionFiltro, soloSinFoto]);
 
   useEffect(() => {
     if (!ubicarId) return;
@@ -392,7 +394,16 @@ export function AdminImagesForm({
         </form>
 
         <div className="sm:pr-28">
-          <p className={caja.kicker}>Filtrar por sección</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className={caja.kicker}>Filtrar por sección</p>
+            <button
+              type="button"
+              onClick={() => setSoloSinFoto((activo) => !activo)}
+              className={`${caja.chip} ${soloSinFoto ? caja.chipActivo : caja.chipIdle}`}
+            >
+              Sin foto
+            </button>
+          </div>
           <div className="mt-2 flex items-center gap-2">
             <button
               type="button"

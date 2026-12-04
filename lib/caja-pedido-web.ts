@@ -13,9 +13,17 @@ export type CargaPedidoCaja = {
   lineas: { codigo: string; cantidad: number; precio?: number }[];
 };
 
+export function clavePedidoCaja(alcance = "central") {
+  return `${CLAVE_CAJA_PEDIDO}:${alcance || "central"}`;
+}
+
+function claveDe(alcance: string) {
+  return clavePedidoCaja(alcance);
+}
+
 export function publicarPedidoEnCaja(carga: CargaPedidoCaja) {
-  const texto = JSON.stringify(carga);
-  localStorage.setItem(CLAVE_CAJA_PEDIDO, texto);
+  const texto = JSON.stringify({ ...carga, alcance: "central" });
+  localStorage.setItem(claveDe("central"), texto);
   try {
     const canal = new BroadcastChannel(CANAL_CAJA_PEDIDO);
     canal.postMessage(carga);
@@ -25,9 +33,10 @@ export function publicarPedidoEnCaja(carga: CargaPedidoCaja) {
   }
 }
 
-export function leerPedidoEnCaja(): CargaPedidoCaja | null {
+export function leerPedidoEnCaja(alcance = "central"): CargaPedidoCaja | null {
+  if (alcance !== "central") return null;
   try {
-    const texto = localStorage.getItem(CLAVE_CAJA_PEDIDO);
+    const texto = localStorage.getItem(claveDe("central"));
     if (!texto) return null;
     const data = JSON.parse(texto) as CargaPedidoCaja;
     if (!data?.pedidoId || !Array.isArray(data.lineas)) return null;
@@ -37,6 +46,6 @@ export function leerPedidoEnCaja(): CargaPedidoCaja | null {
   }
 }
 
-export function limpiarPedidoEnCaja() {
-  localStorage.removeItem(CLAVE_CAJA_PEDIDO);
+export function limpiarPedidoEnCaja(alcance = "central") {
+  localStorage.removeItem(claveDe(alcance || "central"));
 }

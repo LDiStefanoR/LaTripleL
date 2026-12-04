@@ -15,6 +15,9 @@ import {
   registrarRecepcionPedido,
   regularizarStock,
 } from "@/lib/deposito";
+import { guardarAjustes, leerAjustes } from "@/lib/ajustes";
+import { registrarIncidencia } from "@/lib/incidencias";
+import { guardarStockFranquicia, stockFranquicia } from "@/lib/stock-franquicia";
 import { guardarMedioPago, quitarMedioPago } from "@/lib/medios-pago";
 import { exigirPermisoCaja } from "@/lib/exigir-permiso";
 import { PLAZOS_CREDITO, type PlazoCredito } from "@/lib/credito-cuotas";
@@ -37,9 +40,12 @@ import {
   cambiarPasswordUsuario,
   crearUsuarioAdmin,
   descuentoFicha,
+  eliminarUsuario,
   guardarPermisosCaja,
+  guardarReglasEmpleado,
   listarUsuarios,
   pinOPasswordValido,
+  reglasEmpleadoDe,
 } from "@/lib/usuarios";
 import type { PerfilCliente, TipoCuentaCliente } from "@/types/auth";
 
@@ -300,9 +306,28 @@ export async function quitarPedidoCaja(form: FormData): Promise<EstadoDeposito> 
   return { ok: `Borramos el pedido ${resultado.numero}.` };
 }
 
+async function franquiciaOperativa() {
+  const sesion = await getSesion();
+  if (!sesion || sesion.rol === "admin") return "";
+  const usuario = (await listarUsuarios()).find((u) => u.email === sesion.email);
+  if (!usuario) return "";
+  if (usuario.rol === "franquiciado") return usuario.franquiciaId || usuario.id;
+  return usuario.franquiciaId || "";
+}
+
 export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await sesionCaja("stock");
   if (!sesion) return { error: "No tenés permiso." };
+  const franquiciaId = await franquiciaOperativa();
+  if (franquiciaId) {
+    const productoId = texto(form, "productoId");
+    const contado = Math.round(Number(String(form.get("contado") ?? "").replace(",", ".")));
+    if (!Number.isFinite(contado) || contado < 0) return { error: "El stock contado no puede ser negativo." };
+    const stock = await guardarStockFranquicia(franquiciaId, productoId, contado);
+    const aviso = await incidenciaStock(sesion.email, "regularizacion", `Regularizó stock de franquicia a ${stock}.`);
+    revalidar();
+    return { ok: `Stock de la franquicia: ${stock}.${aviso}` };
+  }
   const resultado = await regularizarStock({
     productoId: texto(form, "productoId"),
     contado: Number(String(form.get("contado") ?? "").replace(",", ".")),
@@ -311,15 +336,32 @@ export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposi
   if ("error" in resultado) return { error: resultado.error };
   const { movimiento } = resultado;
   const antes = movimiento.anterior == null ? "sin control" : String(movimiento.anterior);
+  const sube = (movimiento.anterior ?? 0) < movimiento.nuevo;
+  const aviso = await incidenciaStock(
+    sesion.email,
+    sube ? "aumento_stock" : "regularizacion",
+    `${movimiento.codigo} ${movimiento.nombre}: stock de ${antes} a ${movimiento.nuevo}.`,
+  );
   revalidar();
   return {
-    ok: `${movimiento.codigo}: el stock pasó de ${antes} a ${movimiento.nuevo}.`,
+    ok: `${movimiento.codigo}: el stock pasó de ${antes} a ${movimiento.nuevo}.${aviso}`,
   };
 }
 
 export async function entrarStockCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await sesionCaja("stock");
   if (!sesion) return { error: "No tenés permiso." };
+  const franquiciaId = await franquiciaOperativa();
+  if (franquiciaId) {
+    const productoId = texto(form, "productoId");
+    const cantidad = Math.round(Number(String(form.get("cantidad") ?? "").replace(",", ".")));
+    if (!Number.isFinite(cantidad) || cantidad < 1) return { error: "La cantidad tiene que ser al menos 1." };
+    const actual = await stockFranquicia(franquiciaId, productoId);
+    const stock = await guardarStockFranquicia(franquiciaId, productoId, actual + cantidad);
+    const aviso = await incidenciaStock(sesion.email, "aumento_stock", `Sumó ${cantidad} al stock de la franquicia. Quedó en ${stock}.`);
+    revalidar();
+    return { ok: `Sumamos ${cantidad} al stock de la franquicia. Ahora hay ${stock}.${aviso}` };
+  }
   const resultado = await entrarStock({
     productoId: texto(form, "productoId"),
     cantidad: Number(String(form.get("cantidad") ?? "").replace(",", ".")),
@@ -329,10 +371,15 @@ export async function entrarStockCaja(form: FormData): Promise<EstadoDeposito> {
     empleado: sesion.nombre,
   });
   if ("error" in resultado) return { error: resultado.error };
-  revalidar();
   const { entrada } = resultado;
+  const aviso = await incidenciaStock(
+    sesion.email,
+    "aumento_stock",
+    `${entrada.codigo}: entraron ${entrada.cantidad}. Stock ${entrada.stockNuevo}.`,
+  );
+  revalidar();
   return {
-    ok: `${entrada.codigo}: entraron ${entrada.cantidad}. Stock ${entrada.stockNuevo}. Precio de venta ${entrada.precio}.`,
+    ok: `${entrada.codigo}: entraron ${entrada.cantidad}. Stock ${entrada.stockNuevo}. Precio de venta ${entrada.precio}.${aviso}`,
   };
 }
 
@@ -368,6 +415,19 @@ export async function entrarComprobanteCaja(form: FormData): Promise<EstadoDepos
 
 export async function actualizarInventarioCaja(form: FormData): Promise<EstadoDeposito> {
   if (!(await sesionCaja("stock"))) return { error: "No tenés permiso." };
+  const franquiciaId = await franquiciaOperativa();
+  if (franquiciaId) {
+    const productoId = texto(form, "productoId");
+    const stock = Math.round(Number(String(form.get("stock") ?? "").replace(/[^\d-]/g, "")));
+    if (!Number.isFinite(stock)) return { error: "Ingresá el stock." };
+    const guardado = await guardarStockFranquicia(franquiciaId, productoId, Math.max(0, stock));
+    const sesion = await getSesion();
+    const aviso = sesion
+      ? await incidenciaStock(sesion.email, "regularizacion", `Inventario de franquicia: stock ${guardado}.`)
+      : "";
+    revalidar();
+    return { ok: `Stock de la franquicia: ${guardado}. El costo y el proveedor los maneja administración.${aviso}` };
+  }
   const resultado = await actualizarInventario({
     productoId: texto(form, "productoId"),
     stock: texto(form, "stock"),
@@ -378,8 +438,20 @@ export async function actualizarInventarioCaja(form: FormData): Promise<EstadoDe
     proveedorId: texto(form, "proveedorId"),
   });
   if ("error" in resultado) return { error: resultado.error };
+  let aviso = "";
+  if (resultado.stockNuevo != null && resultado.stockNuevo !== resultado.stockAnterior) {
+    const sesion = await getSesion();
+    if (sesion) {
+      const sube = resultado.stockAnterior != null && resultado.stockNuevo > resultado.stockAnterior;
+      aviso = await incidenciaStock(
+        sesion.email,
+        sube || resultado.stockAnterior == null ? "aumento_stock" : "regularizacion",
+        `${resultado.codigo}: stock ${resultado.stockAnterior ?? "sin cargar"} → ${resultado.stockNuevo}.`,
+      );
+    }
+  }
   revalidar();
-  return { ok: `Actualizamos el inventario de ${resultado.codigo}.` };
+  return { ok: `Actualizamos el inventario de ${resultado.codigo}.${aviso}` };
 }
 
 function perfilMostrador(datos: {
@@ -701,11 +773,25 @@ export async function actualizarClienteCaja(form: FormData): Promise<EstadoDepos
   };
 }
 
+export async function guardarOpcionesProductosCaja(form: FormData): Promise<EstadoDeposito> {
+  if (!(await sesionCaja("mantenimiento"))) return { error: "No podés cambiar las opciones de productos." };
+  const ajustes = await leerAjustes();
+  await guardarAjustes({
+    ...ajustes,
+    permitirVentaSinStock: form.get("permitirVentaSinStock") === "1",
+    mostrarStockEnCaja: form.get("mostrarStockEnCaja") === "1",
+  });
+  revalidar();
+  return { ok: "Guardamos las opciones de productos." };
+}
+
 export async function guardarMedioPagoCaja(form: FormData): Promise<EstadoDeposito> {
   if (!(await sesionCaja("mantenimiento"))) return { error: "No podés cargar medios de pago." };
   const resultado = await guardarMedioPago({
     nombre: texto(form, "nombre"),
     efectivo: form.get("efectivo") === "1",
+    mixto: form.get("mixto") === "1",
+    electronico: form.get("electronico") === "1",
   });
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
@@ -722,8 +808,8 @@ export async function quitarMedioPagoCaja(form: FormData): Promise<EstadoDeposit
 
 export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await getSesion();
-  if (sesion?.rol !== "admin") {
-    return { error: "Solo administración puede cargar empleados." };
+  if (sesion?.rol !== "admin" && sesion?.rol !== "franquiciado") {
+    return { error: "Solo administración o el franquiciado pueden cargar empleados." };
   }
   const nombre = texto(form, "nombre");
   const telefono = texto(form, "telefono");
@@ -738,12 +824,18 @@ export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito
   const permisos = leerPermisosForm(form);
   if (permisos.length < 1) return { error: "Elegí al menos una parte del menú de caja." };
   const email = mail.includes("@") ? mail : `${digitos}@caja.latriplel`;
+  const pedido = String(form.get("rol") ?? "caja");
+  const rol = sesion.rol === "admin" && pedido === "franquiciado" ? "franquiciado" : "caja";
+  const dueno = (await listarUsuarios()).find((u) => u.email === sesion.email);
+  const franquiciaId =
+    rol === "franquiciado" ? undefined : sesion.rol === "franquiciado" ? dueno?.franquiciaId || dueno?.id : undefined;
   const creado = await crearUsuarioAdmin({
     email,
     nombre,
     password: pin,
-    rol: "caja",
-    permisosCaja: permisos,
+    rol,
+    permisosCaja: rol === "caja" ? permisos : undefined,
+    franquiciaId,
   });
   if ("error" in creado) return { error: creado.error };
   const perfil = await actualizarPerfilUsuario(creado.usuario.id, {
@@ -768,11 +860,93 @@ export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito
   };
 }
 
+export async function borrarEmpleadoCaja(form: FormData): Promise<EstadoDeposito> {
+  const sesion = await getSesion();
+  if (sesion?.rol !== "admin") return { error: "Solo administración puede borrar empleados." };
+  const id = texto(form, "id");
+  const usuarios = await listarUsuarios();
+  const usuario = usuarios.find((u) => u.id === id);
+  if (!usuario || usuario.rol !== "caja") {
+    return { error: "Solo se puede borrar un empleado de caja." };
+  }
+  const resultado = await eliminarUsuario(id, sesion.email);
+  if ("error" in resultado) return { error: resultado.error };
+  revalidar();
+  return { ok: `Borramos a ${usuario.nombre}. Las ventas que ya hizo siguen en el historial.` };
+}
+
+async function incidenciaStock(email: string, tipo: "regularizacion" | "aumento_stock", detalle: string) {
+  const usuarios = await listarUsuarios();
+  const usuario = usuarios.find((u) => u.email === email);
+  if (!usuario || usuario.rol === "admin") return "";
+  await registrarIncidencia({
+    empleadoId: usuario.id,
+    empleado: usuario.nombre,
+    tipo,
+    detalle,
+  });
+  return reglasEmpleadoDe(usuario.reglasEmpleado).mostrarIncidencias
+    ? " Incidencia registrada."
+    : "";
+}
+
 export async function guardarPermisosEmpleadoCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await getSesion();
   if (sesion?.rol !== "admin") return { error: "Solo administración puede cambiar permisos." };
-  const resultado = await guardarPermisosCaja(texto(form, "id"), leerPermisosForm(form));
-  if ("error" in resultado) return { error: resultado.error };
+  const id = texto(form, "id");
+  const usuarios = await listarUsuarios();
+  const actual = usuarios.find((u) => u.id === id);
+  if (!actual || (actual.rol !== "caja" && actual.rol !== "franquiciado")) {
+    return { error: "Solo se editan empleados de caja o franquiciados." };
+  }
+  if (actual.rol === "caja") {
+    const resultado = await guardarPermisosCaja(id, leerPermisosForm(form));
+    if ("error" in resultado) return { error: resultado.error };
+  }
+  const nombre = texto(form, "nombre");
+  const telefono = texto(form, "telefono");
+  const mail = texto(form, "email");
+  const pin = texto(form, "pin");
+  if (nombre.length >= 2 || telefono) {
+    const base = actual.perfil ?? perfilMostrador({
+      telefono,
+      direccion: "Garay 1005",
+      codigo: "",
+      apellido: "",
+      cumpleanos: "",
+      documento: "",
+    });
+    const perfil = await actualizarPerfilUsuario(id, {
+      nombre: nombre.length >= 2 ? nombre : actual.nombre,
+      perfil: { ...base, telefono: telefono || base.telefono },
+    });
+    if ("error" in perfil) return { error: perfil.error };
+  }
+  const digitos = telefono.replace(/\D/g, "");
+  if (!mail.includes("@") && actual?.email.endsWith("@caja.latriplel") && digitos.length >= 8) {
+    const nuevo = `${digitos}@caja.latriplel`;
+    if (nuevo !== actual.email) {
+      const cambio = await cambiarEmailUsuario(id, nuevo);
+      if ("error" in cambio) return { error: cambio.error };
+    }
+  }
+  if (mail.includes("@") && mail !== actual.email) {
+    const cambio = await cambiarEmailUsuario(id, mail);
+    if ("error" in cambio) return { error: cambio.error };
+  }
+  if (pin.trim()) {
+    const clave = await cambiarPasswordUsuario(id, pin.trim());
+    if ("error" in clave) return { error: clave.error };
+  }
+  const reglas = await guardarReglasEmpleado(id, reglasEmpleadoDe({
+    impedirCobrarDeudas: form.get("impedirCobrarDeudas") === "1",
+    mostrarIncidencias: form.get("mostrarIncidencias") === "1",
+    puedeBorrarLinea: form.get("puedeBorrarLinea") === "1",
+    puedeDescontarse: form.get("puedeDescontarse") === "1",
+    clientePropioId: String(form.get("clientePropio") ?? ""),
+    clientesBloqueados: form.getAll("clienteBloqueado").map((valor) => String(valor)),
+  }));
+  if ("error" in reglas) return { error: reglas.error };
   revalidar();
-  return { ok: `Actualizamos el menú de ${resultado.usuario.nombre}.` };
+  return { ok: `Actualizamos a ${nombre || actual.nombre}: usuario, clave y permisos.` };
 }

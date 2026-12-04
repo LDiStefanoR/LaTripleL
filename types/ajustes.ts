@@ -18,6 +18,10 @@ export type AjustesPrecios = {
   plazoCuenta: number;
   /** Escala de envío a domicilio. Los cortes y los costos se editan en mantenimiento. */
   envio: EscalaEnvio;
+  /** Permite vender aunque el stock llegue a 0 y quede negativo en el historial. */
+  permitirVentaSinStock: boolean;
+  /** Muestra el stock en la caja, sobre la línea del comprobante. */
+  mostrarStockEnCaja: boolean;
 };
 
 export type EscalaEnvio = {

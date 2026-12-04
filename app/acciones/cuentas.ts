@@ -156,7 +156,7 @@ export async function adminCambiarRol(
   if (!(await exigirAdmin())) return { error: "No tenés permiso." };
   const id = texto(form, "id");
   const rol = texto(form, "rol") as RolUsuario;
-  if (rol !== "admin" && rol !== "cliente" && rol !== "caja") {
+  if (rol !== "admin" && rol !== "cliente" && rol !== "caja" && rol !== "franquiciado") {
     return { error: "Permiso no válido." };
   }
   const resultado = await cambiarRolUsuario(id, rol);

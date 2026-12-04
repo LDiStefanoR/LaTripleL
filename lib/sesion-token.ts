@@ -13,6 +13,7 @@ export async function firmarSesion(datos: SesionPublica) {
     email: datos.email,
     nombre: datos.nombre,
     rol: datos.rol,
+    ...(datos.franquiciaId ? { franquiciaId: datos.franquiciaId } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -29,10 +30,11 @@ export async function leerSesionToken(
     const email = String(payload.email ?? "");
     const nombre = String(payload.nombre ?? "");
     const rol = payload.rol as RolUsuario;
-    if (!email || (rol !== "admin" && rol !== "cliente" && rol !== "caja")) {
+    if (!email || (rol !== "admin" && rol !== "cliente" && rol !== "caja" && rol !== "franquiciado")) {
       return null;
     }
-    return { email, nombre, rol };
+    const franquiciaId = String(payload.franquiciaId ?? "").trim();
+    return { email, nombre, rol, ...(franquiciaId ? { franquiciaId } : {}) };
   } catch {
     return null;
   }

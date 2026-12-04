@@ -23,19 +23,23 @@ export function MenuStock({
   onRegularizar,
   onInventario,
   onSalir,
+  ocultarProveedor = false,
 }: {
   onPedido: () => void;
   onEntrada: () => void;
   onRegularizar: () => void;
   onInventario: () => void;
   onSalir: () => void;
+  ocultarProveedor?: boolean;
 }) {
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
       <p className={caja.kicker}>Depósito</p>
       <h2 className={caja.titulo}>Stock</h2>
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
-        <TarjetaAccion icono={<IconoPedido />} titulo="Pedido al proveedor" detalle="Armar y exportar el pedido" onClick={onPedido} />
+        {!ocultarProveedor && (
+          <TarjetaAccion icono={<IconoPedido />} titulo="Pedido al proveedor" detalle="Armar y exportar el pedido" onClick={onPedido} />
+        )}
         <TarjetaAccion icono={<IconoEntrada />} titulo="Entrada de stock" detalle="Sumar mercadería y actualizar el costo" onClick={onEntrada} />
         <TarjetaAccion icono={<IconoRegularizar />} titulo="Regularizar stock" detalle="Corregir o descontar lo contado" onClick={onRegularizar} />
         <TarjetaAccion icono={<IconoInventario />} titulo="Inventario" detalle="Ver, filtrar y editar productos" onClick={onInventario} />

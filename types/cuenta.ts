@@ -72,6 +72,8 @@ export type TicketDeuda = {
   interesDesactivado?: boolean;
   interesManual?: number | null;
   lineas: LineaTicket[];
+  /** Nombre al momento del comprobante. Queda aunque se borre la ficha. */
+  clienteNombre?: string;
 };
 
 export type PagoCuenta = {
@@ -85,6 +87,7 @@ export type PagoCuenta = {
   comprobante: string;
   creadoEn: string;
   estado: EstadoPago;
+  clienteNombre?: string;
 };
 
 export type SolicitudCuenta = {
@@ -131,6 +134,8 @@ export type AjustesCuenta = {
   archivoOrigen: string;
   ultimoTicketWeb?: number;
   ultimoTicketTienda?: number;
+  /** Si tiene fecha, las cuentas corrientes ya se dejaron en cero y se archivaron los clientes. */
+  clientesArchivadosEn?: string;
 };
 
 export type BaseCuentas = {

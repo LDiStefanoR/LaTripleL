@@ -18,6 +18,10 @@ import { interesDeTicket } from "@/lib/deuda";
 import { politicaDeCliente } from "@/lib/politica-cliente";
 import { precioLista } from "@/lib/precios";
 import { leerMediosPago } from "@/lib/medios-pago";
+import { leerArqueo } from "@/lib/arqueo-caja";
+import { leerIncidencias } from "@/lib/incidencias";
+import { leerPedidosFranquicia } from "@/lib/pedidos-franquicia";
+import { leerStockFranquicias } from "@/lib/stock-franquicia";
 import { leerProductos } from "@/lib/productos";
 import { permisosCajaDe } from "@/lib/permisos-caja";
 import { puedeCobrar } from "@/lib/roles";
@@ -39,7 +43,7 @@ export default async function CajaPage({
   const params = await searchParams;
   const vistaPedidos = (Array.isArray(params.vista) ? params.vista[0] : params.vista) === "pedidos";
 
-  const [ajustes, productos, ventas, historial, ultima, proveedores, pedidosProveedor, regularizaciones, entradas, usuarios, cuentas, mediosPago, alertasIniciales, retiros, comprobantes, pedidosWeb, creditos, arca] =
+  const [ajustes, productos, ventas, historial, ultima, proveedores, pedidosProveedor, regularizaciones, entradas, usuarios, cuentas, mediosPago, alertasIniciales, retiros, comprobantes, pedidosWeb, creditos, arca, pedidosFranquicia, stockFranquicias, incidencias, arqueo] =
     await Promise.all([
       leerAjustes(),
       leerProductos(),
@@ -59,11 +63,32 @@ export default async function CajaPage({
       listarPedidos(),
       listarCreditosPendientes(),
       resumenArcaOperativo(),
+      leerPedidosFranquicia(),
+      leerStockFranquicias(),
+      leerIncidencias(),
+      leerArqueo(),
     ]);
   const [rubros, fichas] = await Promise.all([
     leerRubros(productos.map((p) => p.seccion)),
     listarFichasAdmin(),
   ]);
+
+  const operador = usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email));
+  const franquiciaId =
+    sesion.rol === "franquiciado"
+      ? operador?.franquiciaId || operador?.id || ""
+      : operador?.franquiciaId || "";
+  const stockLocal = franquiciaId ? stockFranquicias[franquiciaId] ?? {} : null;
+  const ventasVisibles = franquiciaId
+    ? ventas.filter((v) => v.franquiciaId === franquiciaId)
+    : sesion.rol === "admin"
+      ? ventas
+      : ventas.filter((v) => !v.franquiciaId);
+  const historialVisible = franquiciaId
+    ? historial.filter((v) => v.franquiciaId === franquiciaId)
+    : sesion.rol === "admin"
+      ? historial
+      : historial.filter((v) => !v.franquiciaId);
 
   return (
     <CajaPanel
@@ -72,8 +97,8 @@ export default async function CajaPage({
       esAdmin={sesion.rol === "admin"}
       ultimaFactura={ultima}
       ultimaFacturaCae={ultimoNumeroConCae(historial)}
-      ventas={ventas}
-      historial={historial}
+      ventas={ventasVisibles}
+      historial={historialVisible}
       rubros={rubros.map((r) => ({ clave: r.clave, etiqueta: r.etiqueta }))}
       productos={productos.map((p) => ({
         id: p.id,
@@ -81,7 +106,7 @@ export default async function CajaPage({
         nombre: p.nombre,
         seccion: p.seccion,
         precio: precioLista(p, ajustes),
-        stock: typeof p.stock === "number" ? p.stock : null,
+        stock: stockLocal ? (stockLocal[p.id] ?? 0) : typeof p.stock === "number" ? p.stock : null,
         stockMinimo: typeof p.stockMinimo === "number" ? p.stockMinimo : null,
         costo: typeof p.costo === "number" ? p.costo : null,
         margen: typeof p.margen === "number" ? p.margen : null,
@@ -105,6 +130,8 @@ export default async function CajaPage({
           codigo: publico.perfil?.codigo ?? "",
           email: publico.email,
           rol: publico.rol,
+          franquiciaId: publico.franquiciaId,
+          reglasEmpleado: publico.reglasEmpleado,
           telefono: publico.perfil?.telefono ?? "",
           direccion: publico.perfil?.direccion ?? "",
           cumpleanos: publico.perfil?.cumpleanos ?? "",
@@ -187,7 +214,7 @@ export default async function CajaPage({
           const factura = ticket?.numero || (p.nota.match(/factura\s+(\d+)/i)?.[1] ?? "");
           return {
             creadoEn: p.creadoEn,
-            cliente: cliente?.nombre ?? "",
+            cliente: cliente?.nombre || p.clienteNombre || "",
             factura,
             medio: p.medio,
             monto: p.monto,
@@ -196,6 +223,14 @@ export default async function CajaPage({
         })}
       comprobantes={comprobantes}
       envio={ajustes.envio}
+      permitirVentaSinStock={ajustes.permitirVentaSinStock}
+      mostrarStockEnCaja={ajustes.mostrarStockEnCaja}
+      franquiciaId={franquiciaId}
+      pedidosFranquicia={
+        franquiciaId ? pedidosFranquicia.filter((p) => p.franquiciaId === franquiciaId) : pedidosFranquicia
+      }
+      incidencias={incidencias}
+      arqueo={arqueo}
       pedidosWeb={pedidosWeb}
       creditos={creditos}
       arca={arca}

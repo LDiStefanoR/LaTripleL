@@ -94,7 +94,25 @@ async function escribirDisco(nombre: string, raw: string) {
   }
 }
 
-export async function escribirJsonData(nombre: string, valor: unknown) {
+const colaEscritura = new Map<string, Promise<unknown>>();
+
+export function escribirJsonData(nombre: string, valor: unknown) {
+  const anterior = colaEscritura.get(nombre) ?? Promise.resolve();
+  const tarea = anterior.then(
+    () => persistirJson(nombre, valor),
+    () => persistirJson(nombre, valor),
+  );
+  colaEscritura.set(
+    nombre,
+    tarea.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return tarea;
+}
+
+async function persistirJson(nombre: string, valor: unknown) {
   const raw = JSON.stringify(valor, null, 2);
   memoria.set(nombre, raw);
 

@@ -90,6 +90,7 @@ export async function ingresar(
         email: usuario.email,
         nombre: usuario.nombre,
         rol: usuario.rol,
+        franquiciaId: usuario.franquiciaId,
       },
       { recordar },
     );

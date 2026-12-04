@@ -18,5 +18,11 @@
     "id": "transferencia",
     "nombre": "Transferencia",
     "efectivo": false
+  },
+  {
+    "id": "pago-mixto",
+    "nombre": "Pago mixto",
+    "efectivo": false,
+    "mixto": true
   }
 ]

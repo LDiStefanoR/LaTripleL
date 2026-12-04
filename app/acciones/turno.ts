@@ -1,0 +1,85 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { guardarConfigArqueo, leerArqueo, registrarArqueo, type ConteoBillete } from "@/lib/arqueo-caja";
+import { registrarIncidencia } from "@/lib/incidencias";
+import { puedeCobrar } from "@/lib/roles";
+import { getSesion } from "@/lib/sesion";
+import { listarUsuarios, reglasEmpleadoDe } from "@/lib/usuarios";
+
+export type EstadoTurno = { error?: string; ok?: string } | null;
+
+function revalidar() {
+  revalidatePath("/caja");
+}
+
+export async function registrarIncidenciaCaja(form: FormData): Promise<EstadoTurno> {
+  const sesion = await getSesion();
+  if (!sesion || !puedeCobrar(sesion.rol) || sesion.rol === "admin") return { ok: "" };
+  const usuarios = await listarUsuarios();
+  const usuario = usuarios.find((u) => u.email === sesion.email);
+  if (!usuario) return { error: "No encontramos tu usuario." };
+  const detalle = String(form.get("detalle") ?? "").trim();
+  if (detalle.length < 3) return { error: "Falta el detalle." };
+  await registrarIncidencia({
+    empleadoId: usuario.id,
+    empleado: usuario.nombre,
+    tipo: "borro_linea",
+    detalle,
+  });
+  revalidar();
+  return reglasEmpleadoDe(usuario.reglasEmpleado).mostrarIncidencias
+    ? { ok: `Incidencia registrada: ${detalle}` }
+    : { ok: "" };
+}
+
+export async function guardarArqueoCaja(form: FormData): Promise<EstadoTurno> {
+  const sesion = await getSesion();
+  if (!sesion || !puedeCobrar(sesion.rol)) return { error: "No podés abrir o cerrar la caja." };
+  const tipo = String(form.get("tipo") ?? "") === "cierre" ? "cierre" : "apertura";
+  const usuarios = await listarUsuarios();
+  const usuario = usuarios.find((u) => u.email === sesion.email);
+  if (!usuario) return { error: "No encontramos tu usuario." };
+  let conteo: ConteoBillete[] = [];
+  try {
+    conteo = JSON.parse(String(form.get("conteo") ?? "[]"));
+  } catch {
+    return { error: "El conteo no se pudo leer." };
+  }
+  const movimiento = await registrarArqueo({
+    tipo,
+    empleadoId: usuario.id,
+    empleado: usuario.nombre,
+    conteo: conteo.map((item) => ({
+      valor: Math.round(Number(item.valor) || 0),
+      cantidad: Math.max(0, Math.round(Number(item.cantidad) || 0)),
+    })).filter((item) => item.valor > 0),
+    ventasContado: Math.round(Number(form.get("ventasContado") ?? 0) || 0),
+    ventasEmpleado: Math.round(Number(form.get("ventasEmpleado") ?? 0) || 0),
+  });
+  revalidar();
+  return {
+    ok:
+      tipo === "apertura"
+        ? `Caja abierta con ${movimiento.total.toLocaleString("es-AR")}.`
+        : `Caja cerrada. Contado ${movimiento.total.toLocaleString("es-AR")}. Diferencia ${movimiento.diferencia.toLocaleString("es-AR")}.`,
+  };
+}
+
+export async function guardarConfigArqueoCaja(form: FormData): Promise<EstadoTurno> {
+  const sesion = await getSesion();
+  if (sesion?.rol !== "admin") return { error: "Solo administración configura la caja." };
+  const billetes = String(form.get("billetes") ?? "")
+    .split(/[^\d]+/)
+    .map((n) => Number(n))
+    .filter((n) => n > 0);
+  await guardarConfigArqueo(form.get("exigir") === "1", billetes);
+  revalidar();
+  return { ok: "Guardamos la apertura y el cierre de caja." };
+}
+
+export async function leerTurnoCaja() {
+  const sesion = await getSesion();
+  if (!sesion || !puedeCobrar(sesion.rol)) return null;
+  return leerArqueo();
+}

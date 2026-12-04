@@ -15,6 +15,8 @@ export const AJUSTES_PRECIOS_BASE: AjustesPrecios = {
   moraCuenta: [...MORA_BASE],
   plazoCuenta: 7,
   envio: { ...ENVIO_BASE },
+  permitirVentaSinStock: false,
+  mostrarStockEnCaja: true,
 };
 
 const vacio = AJUSTES_PRECIOS_BASE;
@@ -79,6 +81,8 @@ export async function leerAjustes(): Promise<AjustesPrecios> {
     moraCuenta: escala(parsed.moraCuenta),
     plazoCuenta: diasPlazoValido(parsed.plazoCuenta) ?? 7,
     envio: escalaEnvio(parsed.envio),
+    permitirVentaSinStock: parsed.permitirVentaSinStock === true,
+    mostrarStockEnCaja: parsed.mostrarStockEnCaja !== false,
   };
 }
 

@@ -53,15 +53,19 @@ type PerfilSesion = {
   cuenta: { habilitada: boolean; disponible: number; saldo: number };
 };
 
-function contactoCompleto(c: {
-  nombre: string;
-  email: string;
-  telefono: string;
-  direccion: string;
-}) {
+function contactoCompleto(
+  c: {
+    nombre: string;
+    email: string;
+    telefono: string;
+    direccion: string;
+  },
+  emailObligatorio: boolean,
+) {
   return (
     c.nombre.trim().length >= 2 &&
-    c.email.includes("@") &&
+    (!emailObligatorio || c.email.includes("@")) &&
+    (emailObligatorio || !c.email.trim() || c.email.includes("@")) &&
     c.telefono.replace(/\D/g, "").length >= 8 &&
     c.direccion.trim().length >= 5
   );
@@ -285,7 +289,7 @@ export function CartDrawer({ envio }: { envio: EscalaEnvio }) {
   function pedirEnvioWeb(contacto: ContactoPedido) {
     if (!exigirOpciones()) return;
     if (registrado) {
-      if (!contactoCompleto(contacto)) {
+      if (!contactoCompleto(contacto, true)) {
         setError("Revisá domicilio y teléfono antes de enviar.");
         return;
       }
@@ -298,7 +302,7 @@ export function CartDrawer({ envio }: { envio: EscalaEnvio }) {
       setConfirmar("web");
       return;
     }
-    if (!contactoCompleto(contacto)) {
+    if (!contactoCompleto(contacto, false)) {
       setError("Completá tus datos para enviar el pedido por la web.");
       return;
     }
@@ -312,7 +316,7 @@ export function CartDrawer({ envio }: { envio: EscalaEnvio }) {
     if (!exigirOpciones()) return;
     if (registrado) {
       const c = contacto ?? contactoGuardado;
-      if (!contactoCompleto(c)) {
+      if (!contactoCompleto(c, true)) {
         setError("Revisá domicilio y teléfono antes de armar el pedido.");
         return;
       }
@@ -516,7 +520,7 @@ export function CartDrawer({ envio }: { envio: EscalaEnvio }) {
               type="button"
               disabled={pending}
               onClick={() => {
-                if (registrado && contactoCompleto(contactoGuardado)) {
+                if (registrado && contactoCompleto(contactoGuardado, true)) {
                   pedirEnvioWeb(contactoGuardado);
                 } else {
                   setError(null);
@@ -596,14 +600,16 @@ export function CartDrawer({ envio }: { envio: EscalaEnvio }) {
                     setContactoConfirmar({ ...contactoConfirmar, telefono })
                   }
                 />
-                <CampoControl
-                  etiqueta="Mail"
-                  type="email"
-                  valor={contactoConfirmar.email}
-                  onChange={(email) =>
-                    setContactoConfirmar({ ...contactoConfirmar, email })
-                  }
-                />
+                {registrado && (
+                  <CampoControl
+                    etiqueta="Mail"
+                    type="email"
+                    valor={contactoConfirmar.email}
+                    onChange={(email) =>
+                      setContactoConfirmar({ ...contactoConfirmar, email })
+                    }
+                  />
+                )}
               </div>
               <dl className="mt-3 space-y-1.5 text-sm text-neutral-700">
                 <Dato
@@ -735,8 +741,12 @@ export function CartDrawer({ envio }: { envio: EscalaEnvio }) {
                   className="rounded-xl bg-cape px-4 py-3 text-sm font-bold text-white disabled:opacity-60"
                   onClick={() => {
                     const contacto = { ...contactoConfirmar, direccion: direccionPedido.trim() };
-                    if (!contactoCompleto(contacto)) {
-                      setError("Completá nombre, mail, teléfono y una dirección.");
+                    if (!contactoCompleto(contacto, registrado)) {
+                      setError(
+                        registrado
+                          ? "Completá nombre, mail, teléfono y una dirección."
+                          : "Completá nombre, teléfono y una dirección.",
+                      );
                       return;
                     }
                     if (!exigirOpciones()) return;
@@ -812,13 +822,12 @@ function AvisoTransferencia({
         {datos.titular ? ` a nombre de ${datos.titular}` : ""}. Una vez que pagues, se despacha
         automáticamente. No hace falta que mandes el comprobante.
       </p>
-      {datos.alias ? (
-        <DatoCopiable etiqueta="Alias" valor={datos.alias} />
-      ) : null}
-      {datos.cbu ? <DatoCopiable etiqueta="CBU" valor={datos.cbu} /> : null}
-      {!datos.alias && !datos.cbu && (
+      <DatoCopiable etiqueta="Nombre" valor={datos.titular || "Sin cargar"} />
+      <DatoCopiable etiqueta="Alias" valor={datos.alias || "Sin cargar"} />
+      <DatoCopiable etiqueta="CBU" valor={datos.cbu || "Sin cargar"} />
+      {(!datos.alias || !datos.cbu || !datos.titular) && (
         <p className="mt-2 text-xs font-semibold text-neutral-500">
-          El local todavía no cargó el alias. Si no aparece, pedilo por WhatsApp.
+          Si falta un dato, el local lo carga en Mantenimiento, Datos del local.
         </p>
       )}
     </div>

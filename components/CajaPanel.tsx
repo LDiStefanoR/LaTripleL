@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation";
 import {
   anularVenta,
   cobrarVenta,
+  estadoFiscalVenta,
   generarDeudaVenta,
   registrarRetiroCaja,
   type EstadoCaja,
 } from "@/app/acciones/caja";
+import { registrarIncidenciaCaja } from "@/app/acciones/turno";
+import { CajaArqueo, PanelIncidencias } from "@/components/CajaArqueo";
 import { CajaCierre, type ComprobanteCaja, type PagoCierre } from "@/components/CajaCierre";
 import { salir } from "@/app/acciones/auth";
 import { ID_LINEA_ENVIO } from "@/lib/carrito";
@@ -19,6 +22,8 @@ import type { MedioPago } from "@/lib/medios-pago";
 import { diaArgentina, etiquetaFormaPago, fechaCaeTxt, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
 import type { ComprobanteCompra } from "@/lib/deposito";
 import type { RetiroCaja } from "@/lib/retiros-caja";
+import type { ArqueoCaja } from "@/lib/arqueo-caja";
+import type { IncidenciaCaja } from "@/lib/incidencias";
 import type { VentaCaja } from "@/lib/caja";
 import type { EntradaStock } from "@/lib/deposito";
 import {
@@ -52,6 +57,7 @@ import { caja } from "@/components/caja-estilo";
 import {
   CANAL_CAJA_PEDIDO,
   CLAVE_CAJA_PEDIDO,
+  clavePedidoCaja,
   leerPedidoEnCaja,
   limpiarPedidoEnCaja,
   type CargaPedidoCaja,
@@ -63,6 +69,8 @@ import type { PedidoProveedor, Proveedor, RegularizacionStock } from "@/lib/depo
 import type { NovedadAdmin, ResumenCliente, SolicitudCuenta } from "@/types/cuenta";
 import type { Producto } from "@/types/producto";
 import type { Rubro } from "@/types/rubro";
+import { AdminFranquicias, PedidoFranquiciaPanel } from "@/components/CajaFranquicia";
+import type { PedidoFranquicia } from "@/lib/pedidos-franquicia";
 import { APP_VERSION } from "@/lib/app-version";
 import { BRAND_NAME, SITE_CATALOG_URL } from "@/lib/brand";
 
@@ -82,7 +90,7 @@ export type ProductoCaja = {
 };
 
 const POR_PAGINA = 12;
-type Vista = "inicio" | "empleado" | "venta" | "cierre" | "listados" | "stock" | "clientes" | "productos" | "mantenimiento" | "deudas" | "pedidos";
+type Vista = "inicio" | "empleado" | "venta" | "cierre" | "listados" | "stock" | "clientes" | "productos" | "mantenimiento" | "deudas" | "pedidos" | "reposicion" | "franquicias" | "incidencias";
 type Linea = { id: string; cantidad: number; precio?: number };
 
 const GRILLA_TICKET = "grid grid-cols-[minmax(0,1fr)_6.5rem_5.5rem_5.5rem] items-center gap-1";
@@ -126,7 +134,13 @@ export function CajaPanel({
   pedidosWeb,
   creditos,
   arca,
+  pedidosFranquicia = [],
   vistaInicial = "inicio",
+  permitirVentaSinStock = false,
+  mostrarStockEnCaja = true,
+  franquiciaId = "",
+  incidencias = [],
+  arqueo = { exigir: false, billetes: [100, 200, 500, 1000, 2000, 10000, 20000], movimientos: [] },
 }: {
   productos: ProductoCaja[];
   rubros: { clave: string; etiqueta: string }[];
@@ -166,13 +180,20 @@ export function CajaPanel({
   pedidosWeb: Pedido[];
   creditos: CreditoPendiente[];
   arca?: ResumenArcaVista | null;
+  pedidosFranquicia?: PedidoFranquicia[];
   vistaInicial?: Vista;
+  permitirVentaSinStock?: boolean;
+  mostrarStockEnCaja?: boolean;
+  franquiciaId?: string;
+  incidencias?: IncidenciaCaja[];
+  arqueo?: { exigir: boolean; billetes: number[]; movimientos: ArqueoCaja[] };
 }) {
   const router = useRouter();
   const [vista, setVista] = useState<Vista>(vistaInicial);
   const [seccion, setSeccion] = useState(rubros[0]?.clave ?? "");
   const [pagina, setPagina] = useState(0);
   const [lineas, setLineas] = useState<Linea[]>([]);
+  const [borradorListo, setBorradorListo] = useState(false);
   const [pedidoWeb, setPedidoWeb] = useState<CargaPedidoCaja | null>(null);
   const pedidoWebId = pedidoWeb?.pedidoId ?? "";
   const pedidoWebNumero = pedidoWeb?.numero ?? "";
@@ -188,14 +209,35 @@ export function CajaPanel({
   const [mensaje, setMensaje] = useState<EstadoCaja>(null);
   const [reloj, setReloj] = useState("");
   const empleadoTurno = useMemo(
-    () => personas.find((p) => p.id === cajaUsuarioId && (p.rol === "caja" || p.rol === "admin")) ?? null,
+    () => personas.find((p) => p.id === cajaUsuarioId && (p.rol === "caja" || p.rol === "admin" || p.rol === "franquiciado")) ?? null,
     [personas, cajaUsuarioId],
   );
   const [buscarProductos, setBuscarProductos] = useState(false);
+  const [turno, setTurno] = useState<"apertura" | "cierre" | null>(null);
   const [ultimasAbiertas, setUltimasAbiertas] = useState(false);
   const [deudaAbierta, setDeudaAbierta] = useState<string | null>(null);
   const panelDeudas = useRef<HTMLDivElement>(null);
   const [pending, start] = useTransition();
+  const alcanceCaja = franquiciaId || "central";
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(`caja-borrador:${alcanceCaja}:${cajaUsuarioId}`);
+      if (raw) {
+        const data = JSON.parse(raw) as { lineas?: Linea[] };
+        if (Array.isArray(data.lineas)) setLineas(data.lineas.filter((l) => l && l.id && l.cantidad > 0));
+      }
+    } catch {
+      /* el borrador de otro usuario no se mezcla */
+    }
+    setBorradorListo(true);
+  }, [alcanceCaja, cajaUsuarioId]);
+  useEffect(() => {
+    if (!borradorListo) return;
+    sessionStorage.setItem(
+      `caja-borrador:${alcanceCaja}:${cajaUsuarioId}`,
+      JSON.stringify({ lineas }),
+    );
+  }, [lineas, borradorListo, alcanceCaja, cajaUsuarioId]);
   useEffect(() => {
     const pintar = () => {
       setReloj(
@@ -214,6 +256,11 @@ export function CajaPanel({
 
   function terminarVenta() {
     if (lineas.length === 0 || pending) return;
+    if (arqueo.exigir && !cajaAbiertaHoy) {
+      setTurno("apertura");
+      setMensaje({ error: "Primero abrí la caja y contá el efectivo." });
+      return;
+    }
     setBuscarProductos(false);
     setComprobante(null);
     setMensaje(null);
@@ -222,18 +269,33 @@ export function CajaPanel({
 
   useEffect(() => {
     if (!cartel) return;
-    const id = window.setTimeout(() => setCartel(null), 10000);
+    const id = window.setTimeout(() => setCartel(null), cartel.fiscal?.cae || cartel.fiscal?.error ? 10000 : 25000);
     return () => window.clearTimeout(id);
   }, [cartel]);
 
   useEffect(() => {
-    if (vista === "venta") codigoRef.current?.focus();
-  }, [vista]);
+    if (!cartel || cartel.fiscal?.cae || cartel.fiscal?.error) return;
+    let vivo = true;
+    const id = window.setInterval(() => {
+      void estadoFiscalVenta(cartel.id).then((fiscal) => {
+        if (!vivo || (!fiscal?.cae && !fiscal?.error)) return;
+        setCartel((actual) => (actual && actual.id === cartel.id ? { ...actual, fiscal } : actual));
+      });
+    }, 2000);
+    return () => {
+      vivo = false;
+      window.clearInterval(id);
+    };
+  }, [cartel]);
+
+  useEffect(() => {
+    if (vista === "venta" && clienteVenta) codigoRef.current?.focus();
+  }, [vista, clienteVenta]);
 
   useEffect(() => {
     if (vista !== "venta") return;
     function tecla(e: KeyboardEvent) {
-      if (e.key === "F6") {
+      if (e.key === "F4" || e.key === "F6") {
         e.preventDefault();
         setBuscarProductos((abierto) => !abierto);
       }
@@ -290,6 +352,26 @@ export function CajaPanel({
   const unidades = lineas.reduce((suma, l) => suma + l.cantidad, 0);
   const ventasOk = ventas.filter((v) => !v.anulada);
   const totalDia = ventasOk.reduce((suma, v) => suma + v.total, 0);
+  const hoyCaja = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+  const diaCaja = (iso: string) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date(iso));
+  const cajaAbiertaHoy = arqueo.movimientos.some(
+    (m) => m.tipo === "apertura" && m.empleadoId === cajaUsuarioId && diaCaja(m.creadoEn) === hoyCaja,
+  );
+  const aperturaHoy =
+    arqueo.movimientos.find(
+      (m) => m.tipo === "apertura" && m.empleadoId === cajaUsuarioId && diaCaja(m.creadoEn) === hoyCaja,
+    )?.total ?? 0;
+  const ventasEmpleadoHoy = ventasOk.filter(
+    (v) => empleadoTurno && v.empleadoEmail.toLowerCase() === empleadoTurno.email.toLowerCase(),
+  );
+  const esContado = (forma: string) => {
+    const medio = mediosPago.find((m) => m.nombre.toLowerCase() === forma.toLowerCase());
+    if (medio) return Boolean(medio.efectivo) && !medio.electronico && !medio.mixto;
+    return !/deuda|mixto|electr|transfer|tarjeta|qr|mercado/i.test(forma);
+  };
+  const contadoEmpleado = ventasEmpleadoHoy.filter((v) => esContado(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
+  const totalEmpleado = ventasEmpleadoHoy.reduce((suma, v) => suma + v.total, 0);
   const ultima = ventasOk[0] ?? null;
 
   function agregar(id: string) {
@@ -298,7 +380,7 @@ export function CajaPanel({
     setLineas((prev) => {
       const actual = prev.find((l) => l.id === id);
       const siguiente = (actual?.cantidad ?? 0) + 1;
-      if (p.stock != null && siguiente > p.stock) {
+      if (!permitirVentaSinStock && p.stock != null && siguiente > p.stock) {
         setMensaje({ error: `Quedan ${p.stock} de ${nombreVitrina(p.nombre)}.` });
         return prev;
       }
@@ -312,11 +394,52 @@ export function CajaPanel({
     });
   }
 
+  function puedeSacarLinea() {
+    if (esAdmin || empleadoTurno?.reglasEmpleado?.puedeBorrarLinea !== false) return true;
+    setMensaje({ error: "No tenés permiso para sacar productos de la venta." });
+    return false;
+  }
+
+  function anotarBorrado(detalle: string) {
+    if (esAdmin || !detalle.trim()) return;
+    const data = new FormData();
+    data.set("detalle", detalle);
+    void registrarIncidenciaCaja(data).then((r) => {
+      if (r?.ok) setMensaje({ error: r.ok });
+    });
+  }
+
+  function frenoCobro(clienteId?: string, email?: string) {
+    const reglas = empleadoTurno?.reglasEmpleado;
+    if (!reglas || esAdmin) return "";
+    const mismo =
+      (clienteId && clienteId === empleadoTurno?.id) ||
+      (clienteId && reglas.clientePropioId && clienteId === reglas.clientePropioId) ||
+      Boolean(email && empleadoTurno?.email && email.toLowerCase() === empleadoTurno.email.toLowerCase());
+    if (mismo && !reglas.puedeDescontarse) {
+      return "No podés cobrarte a vos mismo. Tiene que cobrarte otro empleado.";
+    }
+    if (mismo) return "";
+    if (clienteId && reglas.clientesBloqueados.includes(clienteId)) {
+      return "No podés cobrar a este cliente.";
+    }
+    return "";
+  }
+
   function setCantidad(id: string, cantidad: number) {
+    if (cantidad < 1) {
+      if (!puedeSacarLinea()) return;
+      const actual = lineas.find((l) => l.id === id);
+      const producto = porId.get(id);
+      setLineas((prev) => prev.filter((l) => l.id !== id));
+      if (actual && producto) {
+        anotarBorrado(`Sacó ${actual.cantidad} de ${nombreVitrina(producto.nombre)} (${producto.codigo}) de la venta.`);
+      }
+      return;
+    }
     setLineas((prev) => {
-      if (cantidad < 1) return prev.filter((l) => l.id !== id);
       const p = porId.get(id);
-      if (p?.stock != null && cantidad > p.stock) {
+      if (!permitirVentaSinStock && p?.stock != null && cantidad > p.stock) {
         setMensaje({ error: `Quedan ${p.stock} de ${nombreVitrina(p.nombre)}.` });
         return prev;
       }
@@ -367,6 +490,7 @@ export function CajaPanel({
     data.set("clienteId", extra.clienteId ?? "");
     data.set("documento", extra.documento || clienteVenta?.documento || "");
     data.set("empleadoId", empleadoTurno?.id ?? cajaUsuarioId);
+    if (franquiciaId) data.set("franquiciaId", franquiciaId);
     if (extra.formaPago) data.set("formaPago", extra.formaPago);
     data.set(
       "lineas",
@@ -461,7 +585,6 @@ export function CajaPanel({
     setMensaje(null);
     setCartel(comp);
     setVista("venta");
-    window.setTimeout(() => codigoRef.current?.focus(), 0);
   }
 
   function cerrarCobrando(datos: {
@@ -471,21 +594,28 @@ export function CajaPanel({
     clienteId?: string;
     efectivoMixto?: number;
     transferenciaMixto?: number;
+    omitirCae?: boolean;
   }) {
+    const freno = frenoCobro(datos.clienteId, datos.email);
+    if (freno) {
+      setMensaje({ error: freno });
+      return;
+    }
     const snapshot = detalleActual();
     const importe = total;
     const forma =
-      datos.formaPago === "mixto"
-        ? `Efectivo ${formatoPesos(datos.efectivoMixto ?? 0)} + Transferencia ${formatoPesos(datos.transferenciaMixto ?? 0)}`
+      datos.efectivoMixto != null
+        ? `Efectivo ${formatoPesos(datos.efectivoMixto)} + Electrónico ${formatoPesos(datos.transferenciaMixto ?? 0)}`
         : datos.formaPago;
     setCliente(datos.cliente);
     setMensaje(null);
     start(async () => {
       const data = datosVenta({ ...datos, formaPago: datos.formaPago });
-      if (datos.formaPago === "mixto") {
+      if (datos.efectivoMixto != null) {
         data.set("efectivoMixto", String(datos.efectivoMixto ?? 0));
         data.set("transferenciaMixto", String(datos.transferenciaMixto ?? 0));
       }
+      if (datos.omitirCae) data.set("omitirCae", "1");
       const r = await cobrarVenta(data);
       if (r?.ventaId && r.numero) {
         seguirVendiendo({
@@ -510,6 +640,15 @@ export function CajaPanel({
     telefono: string;
     clienteId?: string;
   }) {
+    if (!esAdmin && empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas) {
+      setMensaje({ error: "No podés cobrar deudas." });
+      return;
+    }
+    const freno = frenoCobro(datos.clienteId, datos.email);
+    if (freno) {
+      setMensaje({ error: freno });
+      return;
+    }
     const snapshot = detalleActual();
     const importe = total;
     setCliente(datos.cliente);
@@ -625,7 +764,7 @@ export function CajaPanel({
       setVista("venta");
     }
     function onStorage(e: StorageEvent) {
-      if (e.key !== CLAVE_CAJA_PEDIDO || !e.newValue) return;
+      if (e.key !== clavePedidoCaja(alcanceCaja) || !e.newValue) return;
       try {
         tomar(JSON.parse(e.newValue) as CargaPedidoCaja);
       } catch {
@@ -636,19 +775,23 @@ export function CajaPanel({
     let canal: BroadcastChannel | null = null;
     try {
       canal = new BroadcastChannel(CANAL_CAJA_PEDIDO);
-      canal.onmessage = (evento) => tomar(evento.data as CargaPedidoCaja);
+      canal.onmessage = (evento) => {
+        if (alcanceCaja !== "central") return;
+        tomar(evento.data as CargaPedidoCaja);
+      };
     } catch {
       /* este navegador no tiene BroadcastChannel */
     }
-    tomar(leerPedidoEnCaja());
+    tomar(leerPedidoEnCaja(alcanceCaja));
     return () => {
       window.removeEventListener("storage", onStorage);
       canal?.close();
     };
-  }, [productos, personas]);
+  }, [productos, personas, alcanceCaja]);
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+      {!buscarProductos && <PantallaCarga activo={pending} />}
       <AdminAlarma
         inicial={alertasIniciales}
         enCaja
@@ -704,6 +847,9 @@ export function CajaPanel({
         <p className={caja.meta}>
           Hoy {formatoPesos(totalDia)} · {ventasOk.length} ventas
         </p>
+        <button type="button" className={caja.botonHeader} onClick={() => setTurno(cajaAbiertaHoy ? "cierre" : "apertura")}>
+          {cajaAbiertaHoy ? "Cerrar caja" : "Abrir caja"}
+        </button>
         <div className="ml-auto flex gap-2">
           <button type="button" onClick={irMenu} className={caja.botonHeader}>
             Menú
@@ -730,11 +876,18 @@ export function CajaPanel({
           onClientes={() => setVista("clientes")}
           onProductos={() => setVista("productos")}
           onMantenimiento={() => setVista("mantenimiento")}
+          onReposicion={franquiciaId ? () => setVista("reposicion") : undefined}
+          onFranquicias={esAdmin ? () => setVista("franquicias") : undefined}
+          onIncidencias={esAdmin ? () => setVista("incidencias") : undefined}
           onPedidos={() => setVista("pedidos")}
-          onDeudas={() => {
-            setDeudaAbierta(null);
-            setVista("deudas");
-          }}
+          onDeudas={
+            esAdmin || !empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas
+              ? () => {
+                  setDeudaAbierta(null);
+                  setVista("deudas");
+                }
+              : undefined
+          }
         />
         </div>
       )}
@@ -748,6 +901,7 @@ export function CajaPanel({
               deudas={deudas}
               compras={compras}
               cliente={clienteVenta}
+              autoFocus
               esAdmin={esAdmin}
               tasasCuota={tasasCuota}
               moraCredito={moraCredito}
@@ -829,7 +983,7 @@ export function CajaPanel({
                   <button
                     key={p.id}
                     type="button"
-                    disabled={agotado || pending}
+                    disabled={(!permitirVentaSinStock && agotado) || pending}
                     onClick={() => agregar(p.id)}
                     className={caja.producto}
                   >
@@ -839,7 +993,11 @@ export function CajaPanel({
                     <span>
                       <span className={caja.precio}>{formatoPesos(p.precio)}</span>
                       <span className="mt-1 block text-[11px] font-semibold text-neutral-500">
-                        {p.stock == null ? `Cód. ${p.codigo}` : agotado ? "Sin stock" : `Stock ${p.stock}`}
+                        {!mostrarStockEnCaja || p.stock == null
+                          ? `Cód. ${p.codigo}`
+                          : agotado
+                            ? "Sin stock"
+                            : `Stock ${p.stock}`}
                       </span>
                     </span>
                   </button>
@@ -906,7 +1064,7 @@ export function CajaPanel({
                 ➕ Agregar
               </button>
               <button type="button" className={caja.boton} onClick={() => setBuscarProductos(true)}>
-                🔍 Buscar F6
+                🔍 Buscar F4
               </button>
               <button type="button" className={caja.boton} onClick={alternarEnvio}>
                 {llevaEnvio ? "🚫 Quitar envío" : "🚚 Envío"}
@@ -987,7 +1145,10 @@ export function CajaPanel({
                   >
                     <div className="min-w-0">
                       <p className="truncate font-bold">{nombreVitrina(p.nombre)}</p>
-                      <p className="text-[11px] text-neutral-500">Cód. {p.codigo}</p>
+                      <p className="text-[11px] text-neutral-500">
+                        Cód. {p.codigo}
+                        {mostrarStockEnCaja && p.stock != null ? ` · Quedan ${p.stock - l.cantidad}` : ""}
+                      </p>
                     </div>
                     <PrecioTicket
                       valor={precioDeLinea(l, precioEnvio)}
@@ -1062,9 +1223,19 @@ export function CajaPanel({
                   type="button"
                   className={caja.boton}
                   onClick={() => {
+                    const detalle = lineas
+                      .filter((l) => l.id !== ID_LINEA_ENVIO)
+                      .map((l) => {
+                        const p = porId.get(l.id);
+                        return p ? `${l.cantidad} ${nombreVitrina(p.nombre)}` : "";
+                      })
+                      .filter(Boolean)
+                      .join(", ");
+                    if (detalle && !puedeSacarLinea()) return;
                     setLineas([]);
                     soltarPedidoWeb();
                     setMensaje(null);
+                    if (detalle) anotarBorrado(`Borró la venta: ${detalle}.`);
                   }}
                 >
                   🗑️ Borrar
@@ -1081,6 +1252,28 @@ export function CajaPanel({
             </div>
           </aside>
         </div>
+      )}
+
+      {turno && (
+        <CajaArqueo
+          tipo={turno}
+          billetes={arqueo.billetes}
+          ventasContado={contadoEmpleado}
+          ventasEmpleado={totalEmpleado}
+          apertura={aperturaHoy}
+          ventas={ventasEmpleadoHoy.map((v) => ({
+            id: v.id,
+            numero: v.numero,
+            cliente: v.cliente,
+            total: v.total,
+            formaPago: v.formaPago,
+          }))}
+          onCerrar={() => setTurno(null)}
+          onListo={(texto) => {
+            setMensaje({ ok: texto });
+            router.refresh();
+          }}
+        />
       )}
 
       {ultimasAbiertas && (
@@ -1106,7 +1299,7 @@ export function CajaPanel({
         />
       )}
 
-      {(vista === "cierre" || vista === "listados" || vista === "stock" || vista === "clientes" || vista === "productos" || vista === "mantenimiento" || vista === "deudas" || vista === "pedidos") && (
+      {(vista === "cierre" || vista === "listados" || vista === "stock" || vista === "clientes" || vista === "productos" || vista === "mantenimiento" || vista === "deudas" || vista === "pedidos" || vista === "reposicion" || vista === "franquicias" || vista === "incidencias") && (
         <div className="min-h-0 flex-1 overflow-auto">
       {vista === "cierre" && (
         <CajaCierre
@@ -1120,6 +1313,8 @@ export function CajaPanel({
           pending={pending}
           comprobante={comprobante}
           medios={mediosPago}
+          permitirSaltearCae={arca?.cfg.permitirSaltearCae === true}
+          impedirDeudas={!esAdmin && empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas === true}
           ventas={ventasOk.slice(0, 12).map((v) => ({
             id: v.id,
             numero: v.numero,
@@ -1213,6 +1408,7 @@ export function CajaPanel({
           entradas={entradas}
           personas={personas}
           esAdmin={esAdmin}
+          franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
           deudas={deudas}
@@ -1241,6 +1437,7 @@ export function CajaPanel({
           entradas={entradas}
           personas={personas}
           esAdmin={esAdmin}
+          franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
           deudas={deudas}
@@ -1269,6 +1466,7 @@ export function CajaPanel({
           entradas={entradas}
           personas={personas}
           esAdmin={esAdmin}
+          franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
           deudas={deudas}
@@ -1284,8 +1482,29 @@ export function CajaPanel({
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
           arca={arca}
+          permitirVentaSinStock={permitirVentaSinStock}
+          mostrarStockEnCaja={mostrarStockEnCaja}
+          exigirArqueo={arqueo.exigir}
+          billetesArqueo={arqueo.billetes}
           onSalir={() => setVista("inicio")}
         />
+      )}
+
+      {vista === "reposicion" && (
+        <PedidoFranquiciaPanel
+          productos={productos}
+          etiqueta={etiqueta}
+          pedidos={pedidosFranquicia}
+          onVolver={() => setVista("inicio")}
+        />
+      )}
+
+      {vista === "franquicias" && (
+        <AdminFranquicias pedidos={pedidosFranquicia} onVolver={() => setVista("inicio")} />
+      )}
+
+      {vista === "incidencias" && (
+        <PanelIncidencias incidencias={incidencias} onVolver={() => setVista("inicio")} />
       )}
 
       {vista === "pedidos" && (
@@ -1361,7 +1580,7 @@ export function CajaPanel({
                     ? "CAE autorizado"
                     : cartel.fiscal?.error
                       ? "CAE no autorizado"
-                      : "Comprobante generado"}
+                      : "Cerrando CAE"}
                 </p>
                 <p className="font-display text-xl font-bold text-neutral-900">
                   Factura {cartel.numero} · {formatoPesos(cartel.total)}
@@ -1379,7 +1598,7 @@ export function CajaPanel({
                   <p className="mt-1 text-xs font-semibold text-neutral-600">
                     {cartel.fiscal?.error
                       ? `Ticket interno: ${cartel.fiscal.error}`
-                      : "Quedó generado. Podés seguir cobrando."}
+                      : "La venta ya está en caja. El CAE de esta factura se cierra solo."}
                   </p>
                 )}
               </div>
@@ -1398,6 +1617,30 @@ export function CajaPanel({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function PantallaCarga({ activo }: { activo: boolean }) {
+  const [pct, setPct] = useState(8);
+  useEffect(() => {
+    if (!activo) return;
+    setPct(8);
+    const id = window.setInterval(() => {
+      setPct((n) => (n >= 92 ? n : Math.min(92, n + Math.max(1, Math.round((92 - n) / 6)))));
+    }, 160);
+    return () => window.clearInterval(id);
+  }, [activo]);
+  if (!activo) return null;
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4">
+      <div className="w-full max-w-sm rounded-3xl bg-white px-6 py-7 text-center shadow-2xl">
+        <p className="font-display text-5xl font-bold text-movipack">{pct}%</p>
+        <p className="mt-1 text-sm font-bold text-neutral-700">Procesando</p>
+        <div className="mt-4 h-2 overflow-hidden rounded-full bg-neutral-200">
+          <div className="h-full rounded-full bg-movipack transition-[width] duration-150" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
     </div>
   );
 }
@@ -1471,7 +1714,7 @@ function BuscarProductoVenta({
       <div className={`${caja.popup} max-h-[88dvh] max-w-3xl overflow-hidden`}>
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className={caja.kicker}>F6 · tiempo real</p>
+            <p className={caja.kicker}>F4 · tiempo real</p>
             <h2 className="font-display text-2xl font-bold">Buscar producto</h2>
           </div>
           <button type="button" className={caja.boton} onClick={onCerrar}>
@@ -1480,9 +1723,18 @@ function BuscarProductoVenta({
         </div>
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <label className="text-sm font-bold">
-            Código
+            Nombre
             <input
               autoFocus
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              placeholder="Escribí el nombre y se filtra al instante"
+              className={`${caja.campo} mt-1`}
+            />
+          </label>
+          <label className="text-sm font-bold">
+            Código
+            <input
               value={codigo}
               onChange={(e) => setCodigo(e.target.value)}
               placeholder="Ej. 95"
@@ -1495,15 +1747,6 @@ function BuscarProductoVenta({
               value={barras}
               onChange={(e) => setBarras(e.target.value)}
               placeholder="EAN / barras"
-              className={`${caja.campo} mt-1`}
-            />
-          </label>
-          <label className="text-sm font-bold">
-            Nombre
-            <input
-              value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
-              placeholder="Escribí y se filtra al instante"
               className={`${caja.campo} mt-1`}
             />
           </label>
@@ -1572,6 +1815,9 @@ function MenuCaja({
   onMantenimiento,
   onDeudas,
   onPedidos,
+  onReposicion,
+  onFranquicias,
+  onIncidencias,
 }: {
   esAdmin: boolean;
   permisos: PermisoCaja[];
@@ -1581,8 +1827,11 @@ function MenuCaja({
   onClientes: () => void;
   onProductos: () => void;
   onMantenimiento: () => void;
-  onDeudas: () => void;
+  onDeudas?: () => void;
   onPedidos: () => void;
+  onReposicion?: () => void;
+  onFranquicias?: () => void;
+  onIncidencias?: () => void;
 }) {
   const puede = (permiso: PermisoCaja) => permisos.includes(permiso);
   return (
@@ -1603,11 +1852,14 @@ function MenuCaja({
       <div className="grid gap-3 sm:grid-cols-2">
         {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
         {puede("listados") && <TarjetaAccion icono={<IconoListado />} titulo="Listados" detalle="Ventas, stock y clientes" onClick={onListados} />}
-        {puede("stock") && <TarjetaAccion icono={<IconoStock />} titulo="Stock" detalle="Pedidos, entrada e inventario" onClick={onStock} />}
+        {puede("stock") && <TarjetaAccion icono={<IconoStock />} titulo="Stock" detalle={onReposicion ? "Tu stock, sin proveedores" : "Pedidos, entrada e inventario"} onClick={onStock} />}
+        {onReposicion && <TarjetaAccion icono={<IconoPedido />} titulo="Pedir mercadería" detalle="Pedido por sección, sin ver proveedores" onClick={onReposicion} />}
+        {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicia" detalle="Precio de reventa y entrega" onClick={onFranquicias} />}
         {puede("clientes") && <TarjetaAccion icono={<IconoCliente />} titulo="Clientes" detalle="Fichas y altas" onClick={onClientes} />}
         {puede("productos") && <TarjetaAccion icono={<IconoProducto />} titulo="Productos" detalle="Cargar y modificar" onClick={onProductos} />}
         {puede("mantenimiento") && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Datos del local y tasas" onClick={onMantenimiento} />}
-        {puede("deudas") && <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Cuentas corrientes" onClick={onDeudas} />}
+        {puede("deudas") && onDeudas && <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Cuentas corrientes" onClick={onDeudas} />}
+        {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Borrados de caja y cambios de stock" onClick={onIncidencias} />}
         {esAdmin && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos" detalle="Web, crédito y saldo" onClick={onPedidos} />}
       </div>
     </div>

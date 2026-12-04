@@ -18,6 +18,8 @@ export type ResumenArcaVista = {
     certOk: boolean;
     keyOk: boolean;
     topeMensual: number;
+    modoCae: "todos" | "solo_electronicos" | "tope_sigue_electronicos";
+    permitirSaltearCae: boolean;
     listo: boolean;
   };
   mes: string;
@@ -172,6 +174,18 @@ export function CajaArca({
           <label className="flex items-center gap-2 text-sm font-bold">
             <input type="checkbox" name="preciosConIva" value="1" defaultChecked={cfg.preciosConIva} />
             Los precios de caja ya incluyen IVA
+          </label>
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" name="permitirSaltearCae" value="1" defaultChecked={cfg.permitirSaltearCae} />
+            Permitir en caja una venta puntual sin CAE
+          </label>
+          <label className="text-sm font-bold">
+            Qué ventas piden CAE
+            <select name="modoCae" defaultValue={cfg.modoCae} className={`${caja.campo} mt-1 w-full`}>
+              <option value="todos">Todas, hasta el tope</option>
+              <option value="solo_electronicos">Solo electrónicos, transferencia y mixtos</option>
+              <option value="tope_sigue_electronicos">Al llegar al tope, seguir con electrónicos y dejar el contado sin CAE</option>
+            </select>
           </label>
           <label className="text-sm font-bold">
             Tope mensual de CAE (0 = sin tope)

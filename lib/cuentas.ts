@@ -6,6 +6,7 @@ import {
   asegurarUsuariosFiado,
   listarUsuarios,
   normalizarEmail,
+  quitarUsuariosCliente,
 } from "@/lib/usuarios";
 import type {
   AjustesCuenta,
@@ -144,7 +145,32 @@ export async function sincronizarUsuariosCuenta() {
   return data;
 }
 
+/**
+ * Deja las cuentas corrientes en 0 y saca los clientes cargados.
+ * Los tickets, los pagos y las ventas siguen con el nombre que tenían.
+ */
+export async function archivarClientesRegistrados() {
+  const data = await leerBase();
+  if (data.ajustes.clientesArchivadosEn) return data;
+  const nombres = new Map(data.clientes.map((c) => [c.id, c.nombre]));
+  for (const ticket of data.tickets) {
+    ticket.clienteNombre = ticket.clienteNombre || nombres.get(ticket.clienteId) || ticket.clienteNombre;
+    ticket.debe = 0;
+    ticket.estado = "pagada";
+  }
+  for (const pago of data.pagos) {
+    pago.clienteNombre = pago.clienteNombre || nombres.get(pago.clienteId) || pago.clienteNombre;
+  }
+  for (const cliente of data.clientes) cliente.saldo = 0;
+  data.clientes = [];
+  await quitarUsuariosCliente();
+  data.ajustes.clientesArchivadosEn = "2026-12-02";
+  await guardarBase(data);
+  return data;
+}
+
 export async function leerCuentas() {
+  await archivarClientesRegistrados();
   return sincronizarUsuariosCuenta();
 }
 

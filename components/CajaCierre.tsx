@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { caja } from "@/components/caja-estilo";
 import { digitosMonto, formatoPesos, textoMonto } from "@/lib/format";
 import type { CargaPedidoCaja } from "@/lib/caja-pedido-web";
 import type { MedioPago } from "@/lib/medios-pago";
 import { etiquetaFormaPago, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
 import type { PersonaCaja } from "@/components/CajaDeposito";
+import { CajaBuscarCliente } from "@/components/CajaBuscarCliente";
 
 export type PagoCierre = string;
 
@@ -58,6 +59,8 @@ export function CajaCierre({
   comprobante,
   medios,
   ventas,
+  permitirSaltearCae = false,
+  impedirDeudas = false,
   onVolver,
   onCobrar,
   onDeuda,
@@ -75,6 +78,8 @@ export function CajaCierre({
   comprobante: ComprobanteCaja | null;
   medios: MedioPago[];
   ventas: VentaRapida[];
+  permitirSaltearCae?: boolean;
+  impedirDeudas?: boolean;
   onVolver: () => void;
   onCobrar: (datos: {
     cliente: string;
@@ -83,11 +88,11 @@ export function CajaCierre({
     clienteId?: string;
     efectivoMixto?: number;
     transferenciaMixto?: number;
+    omitirCae?: boolean;
   }) => void;
   onDeuda: (datos: { cliente: string; email: string; telefono: string; clienteId?: string }) => void;
   onNueva: () => void;
 }) {
-  const [busqueda, setBusqueda] = useState("");
   const [elegido, setElegido] = useState<PersonaCaja | null>(clienteFicha);
   const [nombre, setNombre] = useState(
     clienteFicha ? nombreVisible(clienteFicha) : clienteInicial || "Cliente genérico",
@@ -98,26 +103,12 @@ export function CajaCierre({
   const [efectivoMixto, setEfectivoMixto] = useState("");
   const [transferenciaMixto, setTransferenciaMixto] = useState("");
   const [verVentas, setVerVentas] = useState(false);
+  const [sinCae, setSinCae] = useState(false);
   const [aviso, setAviso] = useState("");
   const campoEntrega = useRef<HTMLInputElement>(null);
-  const esMixto = pago === "mixto";
   const medio = medios.find((m) => m.id === pago) ?? efectivoInicial;
+  const esMixto = medio?.mixto === true || pago === "mixto";
   const esEfectivo = !esMixto && medio?.efectivo !== false;
-
-  const clientes = useMemo(() => {
-    const q = busqueda.trim().toLowerCase();
-    const tel = q.replace(/\D/g, "");
-    return personas
-      .filter((p) => p.rol === "cliente")
-      .filter((p) => {
-        if (!q) return true;
-        const blob = `${p.nombre} ${p.email} ${p.telefono}`.toLowerCase();
-        if (blob.includes(q)) return true;
-        if (tel && p.telefono.replace(/\D/g, "").includes(tel)) return true;
-        return false;
-      })
-      .slice(0, 8);
-  }, [personas, busqueda]);
 
   const entregaNum = Number(digitosMonto(entrega)) || 0;
   const efectivoNum = Number(digitosMonto(efectivoMixto)) || 0;
@@ -131,10 +122,9 @@ export function CajaCierre({
     if (esEfectivo) campoEntrega.current?.focus();
   }, [esEfectivo]);
 
-  function elegir(persona: PersonaCaja) {
+  function elegir(persona: PersonaCaja | null) {
     setElegido(persona);
-    setNombre(nombreVisible(persona));
-    setBusqueda("");
+    setNombre(persona ? nombreVisible(persona) : "Cliente genérico");
     setAviso("");
     onCliente?.(persona);
   }
@@ -142,22 +132,23 @@ export function CajaCierre({
   function cobrar() {
     if (esMixto) {
       if (efectivoNum < 1 || transferenciaNum < 1) {
-        setAviso("Cargá cuánto entra en efectivo y cuánto por transferencia.");
+        setAviso("Cargá cuánto abona en efectivo y cuánto en electrónico.");
         return;
       }
       if (efectivoNum + transferenciaNum !== total) {
-        setAviso("Efectivo más transferencia tiene que dar el total.");
+        setAviso("Efectivo más electrónico tiene que dar el total.");
         return;
       }
       setAviso("");
       const cliente = datosCliente();
       onCobrar({
         cliente: cliente.cliente,
-        formaPago: "mixto",
+        formaPago: medio?.id ?? "mixto",
         email: cliente.email,
         clienteId: cliente.clienteId,
         efectivoMixto: efectivoNum,
         transferenciaMixto: transferenciaNum,
+        omitirCae: sinCae,
       });
       return;
     }
@@ -172,6 +163,7 @@ export function CajaCierre({
       formaPago: medio?.nombre ?? "Contado",
       email: cliente.email,
       clienteId: cliente.clienteId,
+      omitirCae: sinCae,
     });
   }
 
@@ -255,11 +247,11 @@ export function CajaCierre({
   }
 
   const etiquetaCobrar = pending
-    ? "Cobrando y solicitando CAE…"
+    ? "Cobrando…"
     : pedidoWeb
       ? "Cobrar y marcar enviando"
       : esMixto
-        ? "Cobrar efectivo y transferencia"
+        ? "Cobrar efectivo y electrónico"
         : listoTerminar
           ? vuelto > 0
             ? `Terminar venta · vuelto ${formatoPesos(vuelto)}`
@@ -299,51 +291,12 @@ export function CajaCierre({
             </div>
           </div>
         ) : (
-          <div className={`${caja.panel} p-4`}>
-            <p className={caja.kicker}>Cliente</p>
-            <label className="mt-2 block text-sm font-bold">
-              Buscar
-              <input
-                value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
-                placeholder="Nombre, mail o teléfono"
-                className={`${caja.campo} mt-1`}
-              />
-            </label>
-            {busqueda.trim() && (
-              <ul className="mt-2 max-h-40 overflow-auto rounded-xl border border-neutral-200">
-                {clientes.length === 0 && (
-                  <li className="px-3 py-2 text-sm">No hay clientes con esa búsqueda.</li>
-                )}
-                {clientes.map((persona) => (
-                  <li key={persona.id}>
-                    <button
-                      type="button"
-                      className="flex w-full flex-col px-3 py-2 text-left text-sm hover:bg-movipack/5"
-                      onClick={() => elegir(persona)}
-                    >
-                      <span className="font-bold">{persona.nombre}</span>
-                      <span className="text-neutral-600">
-                        {[persona.telefono, persona.email].filter(Boolean).join(" · ")}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <label className="mt-3 block text-sm font-bold">
-              Cliente de esta venta
-              <input
-                value={nombre}
-                onChange={(e) => {
-                  setNombre(e.target.value);
-                  setElegido(null);
-                  onCliente?.(null);
-                }}
-                className={`${caja.campo} mt-1 text-lg`}
-              />
-            </label>
-          </div>
+          <CajaBuscarCliente
+            personas={personas}
+            elegido={elegido}
+            autoFocus
+            onElegir={elegir}
+          />
         )}
 
         <div
@@ -381,12 +334,25 @@ export function CajaCierre({
               </>
             )}
             {esMixto && (
-              <div className="sm:col-span-2">
-                <p className="text-sm text-white/80">
-                  {faltaMixto === 0
-                    ? "El mixto cierra el total."
-                    : `Falta ${formatoPesos(Math.abs(faltaMixto))}${faltaMixto < 0 ? " de más" : ""}.`}
-                </p>
+              <div className="sm:col-span-2 grid grid-cols-3 gap-3">
+                <div>
+                  <p className="text-xs text-white/70">Efectivo</p>
+                  <p className="font-display text-2xl font-bold leading-none">
+                    {efectivoNum > 0 ? formatoPesos(efectivoNum) : "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-white/70">Electrónico</p>
+                  <p className="font-display text-2xl font-bold leading-none">
+                    {transferenciaNum > 0 ? formatoPesos(transferenciaNum) : "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-white/70">Diferencia</p>
+                  <p className="font-display text-2xl font-bold leading-none">
+                    {formatoPesos(Math.abs(faltaMixto))}
+                  </p>
+                </div>
               </div>
             )}
           </div>
@@ -470,20 +436,23 @@ export function CajaCierre({
                   const siguiente = digitosMonto(e.target.value);
                   setEfectivoMixto(siguiente);
                   const resto = total - (Number(siguiente) || 0);
-                  setTransferenciaMixto(resto > 0 ? String(resto) : "");
+                  setTransferenciaMixto(resto > 0 ? String(resto) : resto === 0 ? "0" : "");
                 }}
                 placeholder="$0"
                 className={`${caja.campo} mt-1 text-xl`}
               />
             </label>
             <label className="text-sm font-bold">
-              Transferencia
+              Electrónico
               <input
                 inputMode="numeric"
                 value={textoMonto(transferenciaMixto)}
                 onChange={(e) => {
                   setAviso("");
-                  setTransferenciaMixto(digitosMonto(e.target.value));
+                  const siguiente = digitosMonto(e.target.value);
+                  setTransferenciaMixto(siguiente);
+                  const resto = total - (Number(siguiente) || 0);
+                  setEfectivoMixto(resto > 0 ? String(resto) : resto === 0 ? "0" : "");
                 }}
                 placeholder="$0"
                 className={`${caja.campo} mt-1 text-xl`}
@@ -492,6 +461,17 @@ export function CajaCierre({
           </div>
         )}
 
+        {permitirSaltearCae && (
+          <button
+            type="button"
+            onClick={() => setSinCae((v) => !v)}
+            className={`w-full rounded-2xl border px-4 py-3 text-left text-sm font-bold ${
+              sinCae ? "border-cape bg-cape/10 text-cape" : "border-neutral-200 bg-white"
+            }`}
+          >
+            {sinCae ? "Esta venta no se factura con CAE" : "Facturar esta venta sin CAE"}
+          </button>
+        )}
         <div>
           <p className="mb-2 text-sm font-black">Forma de pago</p>
           <div className="grid grid-cols-2 gap-2">
@@ -502,6 +482,10 @@ export function CajaCierre({
                 onClick={() => {
                   setAviso("");
                   setPago(item.id);
+                  if (item.mixto) {
+                    setEfectivoMixto("");
+                    setTransferenciaMixto("");
+                  }
                 }}
                 className={`min-h-14 rounded-2xl border text-sm font-bold transition ${
                   pago === item.id
@@ -512,20 +496,6 @@ export function CajaCierre({
                 {item.nombre}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => {
-                setAviso("");
-                setPago("mixto");
-              }}
-              className={`min-h-14 rounded-2xl border text-sm font-bold transition ${
-                esMixto
-                  ? "border-movipack bg-movipack text-white shadow-md shadow-movipack/25"
-                  : "border-neutral-200 bg-white hover:border-movipack/40"
-              }`}
-            >
-              Efectivo y transferencia
-            </button>
           </div>
         </div>
 
@@ -557,14 +527,16 @@ export function CajaCierre({
           <button type="button" disabled={pending} onClick={onVolver} className={caja.boton}>
             Volver a la venta
           </button>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={deuda}
-            className="min-h-14 rounded-2xl bg-confetti text-sm font-bold text-neutral-900 disabled:opacity-50"
-          >
-            Generar deuda{pedidoWeb ? " y enviando" : ""}
-          </button>
+          {!impedirDeudas && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={deuda}
+              className="min-h-14 rounded-2xl bg-confetti text-sm font-bold text-neutral-900 disabled:opacity-50"
+            >
+              Generar deuda{pedidoWeb ? " y enviando" : ""}
+            </button>
+          )}
           <button
             type="button"
             disabled={pending || (esEfectivo && !pagoCubre && entregaNum > 0)}
@@ -580,7 +552,7 @@ export function CajaCierre({
         </div>
         {pending && (
           <p className="text-center text-xs font-semibold text-neutral-500">
-            Solicitando CAE a ARCA. Cuando termine, volvés a la caja con un aviso en la esquina.
+            Guardando la venta. Enseguida volvés a la caja. El CAE sigue cerrándose solo.
           </p>
         )}
       </div>

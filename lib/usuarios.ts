@@ -12,6 +12,7 @@ import { parseTipoCuenta } from "@/lib/tipo-cuenta";
 import type {
   EstadoCuenta,
   PerfilCliente,
+  ReglasEmpleado,
   RolUsuario,
   TipoCuentaCliente,
   Usuario,
@@ -29,6 +30,19 @@ export function sinPassword(usuario: Usuario): UsuarioPublico {
   return resto;
 }
 
+export function reglasEmpleadoDe(raw: Partial<ReglasEmpleado> | null | undefined): ReglasEmpleado {
+  return {
+    impedirCobrarDeudas: raw?.impedirCobrarDeudas === true,
+    mostrarIncidencias: raw?.mostrarIncidencias === true,
+    puedeBorrarLinea: raw?.puedeBorrarLinea !== false,
+    puedeDescontarse: raw?.puedeDescontarse === true,
+    clientePropioId: typeof raw?.clientePropioId === "string" ? raw.clientePropioId : "",
+    clientesBloqueados: Array.isArray(raw?.clientesBloqueados)
+      ? raw.clientesBloqueados.map((id) => String(id)).filter(Boolean)
+      : [],
+  };
+}
+
 function normalizarUsuario(
   raw: Partial<Usuario> & Pick<Usuario, "email" | "id">,
 ): Usuario {
@@ -36,12 +50,21 @@ function normalizarUsuario(
     id: raw.id,
     email: normalizarEmail(raw.email),
     nombre: raw.nombre?.trim() || raw.email,
-    rol: raw.rol === "admin" ? "admin" : raw.rol === "caja" ? "caja" : "cliente",
+    rol:
+      raw.rol === "admin"
+        ? "admin"
+        : raw.rol === "caja"
+          ? "caja"
+          : raw.rol === "franquiciado"
+            ? "franquiciado"
+            : "cliente",
+    franquiciaId: raw.franquiciaId?.trim() || undefined,
+    reglasEmpleado: reglasEmpleadoDe(raw.reglasEmpleado),
     passwordHash: raw.passwordHash ?? "",
     estado: raw.estado ?? "activa",
     perfil: raw.perfil,
     tipoCuenta:
-      raw.rol === "admin" || raw.rol === "caja"
+      raw.rol === "admin" || raw.rol === "caja" || raw.rol === "franquiciado"
         ? undefined
         : parseTipoCuenta(raw.tipoCuenta),
     notaInterna: raw.notaInterna?.trim() || "",
@@ -253,6 +276,7 @@ export async function crearUsuarioAdmin(datos: {
   rol: RolUsuario;
   tipoCuenta?: TipoCuentaCliente;
   permisosCaja?: string[];
+  franquiciaId?: string;
 }) {
   const email = normalizarEmail(datos.email);
   if (!email.includes("@")) return { error: "Ingresá un mail válido." as const };
@@ -277,8 +301,10 @@ export async function crearUsuarioAdmin(datos: {
         : undefined,
     permisosCaja:
       datos.rol === "caja" ? (datos.permisosCaja ?? []).filter(esPermisoCaja) : undefined,
+    franquiciaId: datos.franquiciaId,
     creadoEn: new Date().toISOString(),
   };
+  if (datos.rol === "franquiciado") usuario.franquiciaId = usuario.id;
   usuarios.push(usuario);
   await escribirArchivo(usuarios);
   return { usuario: sinPassword(usuario) };
@@ -327,6 +353,16 @@ export async function cambiarRolUsuario(id: string, rol: RolUsuario) {
   usuario.rol = rol;
   await escribirArchivo(usuarios);
   return { usuario: sinPassword(usuario) };
+}
+
+export async function guardarReglasEmpleado(id: string, reglas: ReglasEmpleado) {
+  const usuarios = await asegurarSemilla();
+  const usuario = usuarios.find((u) => u.id === id);
+  if (!usuario) return { error: "No encontramos esa cuenta." as const };
+  if (usuario.rol === "cliente") return { error: "Esa cuenta no es de un empleado." as const };
+  usuario.reglasEmpleado = reglasEmpleadoDe(reglas);
+  await escribirArchivo(usuarios);
+  return { ok: true as const, usuario: sinPassword(usuario) };
 }
 
 export async function cambiarPasswordUsuario(id: string, password: string) {
@@ -475,6 +511,15 @@ export async function recordarDireccion(id: string, direccion: string) {
   if (!ya) usuario.perfil.direcciones = [...previas, limpia].slice(-8);
   await escribirArchivo(usuarios);
   return { ok: true as const };
+}
+
+/** Quita las fichas de clientes. Las ventas guardan el nombre y no se tocan. */
+export async function quitarUsuariosCliente() {
+  const usuarios = await asegurarSemilla();
+  const quedan = usuarios.filter((u) => u.rol !== "cliente");
+  if (quedan.length === usuarios.length) return { ok: true as const, quitados: 0 };
+  await escribirArchivo(quedan);
+  return { ok: true as const, quitados: usuarios.length - quedan.length };
 }
 
 export async function eliminarUsuario(id: string, quienEliminaEmail: string) {
