@@ -173,8 +173,55 @@ async function asegurarSemilla() {
   return usuarios;
 }
 
+/** Si un cajero se borró al archivar clientes, vuelve a la lista. La clave la redefine administración. */
+async function reponerEmpleadosDeCaja(usuarios: Usuario[]) {
+  const ventas = await leerJsonData<{ empleado?: string; empleadoEmail?: string }[]>("ventas-caja.json", []);
+  if (!Array.isArray(ventas)) return usuarios;
+  const vistos = new Set<string>();
+  let cambio = false;
+  for (const venta of ventas) {
+    const email = normalizarEmail(venta.empleadoEmail ?? "");
+    if (!email.includes("@") || email === EMAIL_ADMIN || vistos.has(email)) continue;
+    vistos.add(email);
+    const usuario = usuarios.find((u) => u.email === email);
+    if (usuario?.rol === "admin" || usuario?.rol === "franquiciado" || usuario?.rol === "caja") continue;
+    if (usuario) {
+      usuario.rol = "caja";
+      usuario.tipoCuenta = undefined;
+      if (!usuario.permisosCaja?.length) {
+        usuario.permisosCaja = ["venta", "listados", "stock", "clientes", "productos", "mantenimiento"];
+      }
+      cambio = true;
+      continue;
+    }
+    const passwordHash = await bcrypt.hash(randomUUID(), rondas);
+    usuarios.push({
+      id: randomUUID(),
+      email,
+      nombre: venta.empleado?.trim() || email,
+      rol: "caja",
+      passwordHash,
+      estado: "activa",
+      permisosCaja: ["venta", "listados", "stock", "clientes", "productos", "mantenimiento"],
+      perfil: {
+        tipoPersona: "persona",
+        tipoLocal: "Empleado de caja",
+        productosInteres: "Caja",
+        direccion: "Garay 1005",
+        telefono: "",
+        horarioAtencion: "",
+        deseaAsesor: false,
+      },
+      creadoEn: new Date().toISOString(),
+    });
+    cambio = true;
+  }
+  if (cambio) await escribirArchivo(usuarios);
+  return usuarios;
+}
+
 export async function listarUsuarios() {
-  return asegurarSemilla();
+  return reponerEmpleadosDeCaja(await asegurarSemilla());
 }
 
 export async function buscarUsuarioPorEmail(email: string) {

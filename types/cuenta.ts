@@ -136,6 +136,8 @@ export type AjustesCuenta = {
   ultimoTicketTienda?: number;
   /** Si tiene fecha, las cuentas corrientes ya se dejaron en cero y se archivaron los clientes. */
   clientesArchivadosEn?: string;
+  /** Deudas de caja de los últimos días, reconstruidas desde las ventas. */
+  deudasCajaRestauradasEn?: string;
 };
 
 export type BaseCuentas = {

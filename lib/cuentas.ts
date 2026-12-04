@@ -169,8 +169,82 @@ export async function archivarClientesRegistrados() {
   return data;
 }
 
+/**
+ * La publicación del 4/12 dejó en cero las deudas y vació las fichas.
+ * Las ventas en deuda siguen en la caja: con eso se rearman los comprobantes.
+ */
+export async function restaurarDeudasCajaRecientes() {
+  const data = await leerBase();
+  if (data.ajustes.deudasCajaRestauradasEn) return data;
+  const { leerVentasCaja } = await import("@/lib/caja");
+  const ventas = await leerVentasCaja();
+  const deudas = ventas.filter(
+    (v) => !v.anulada && v.formaPago.toLowerCase().includes("deuda") && v.creadoEn >= "2026-12-02",
+  );
+  for (const venta of deudas) {
+    const numero = String(venta.numero);
+    const ticket =
+      data.tickets.find(
+        (t) => t.numero === numero && t.descripcion.includes(`Factura ${numero}`),
+      ) ?? data.tickets.find((t) => t.numero === numero && t.origen === "tienda");
+    const pagado = ticket
+      ? data.pagos
+          .filter((p) => p.ticketId === ticket.id && p.estado === "confirmado")
+          .reduce((suma, p) => suma + (Number(p.monto) || 0), 0)
+      : 0;
+    const debe = Math.max(0, Math.round(venta.total) - pagado);
+    if (debe <= 0) continue;
+    const clienteId = (ticket?.clienteId || venta.clienteId || `deuda-${numero}`).trim();
+    if (!data.clientes.some((c) => c.id === clienteId)) {
+      data.clientes.push({
+        id: clienteId,
+        nombre: venta.cliente || ticket?.clienteNombre || "Cliente",
+        telefono: "",
+        email: "",
+        pinInicial: "",
+        limiteAlmacen: data.ajustes.limiteAlmacenDefault || 50000,
+        limiteEfectivo: data.ajustes.limiteEfectivoDefault || 0,
+        aliasCbu: "",
+        activo: true,
+      });
+    }
+    if (ticket) {
+      ticket.debe = debe;
+      ticket.estado = "vigente";
+      ticket.clienteId = clienteId;
+      ticket.clienteNombre = ticket.clienteNombre || venta.cliente;
+      continue;
+    }
+    const fecha = venta.creadoEn.slice(0, 10);
+    data.tickets.unshift({
+      id: `t-${venta.id.replace(/-/g, "").slice(0, 8)}`,
+      numero,
+      clienteId,
+      fecha,
+      vencimiento: masDias(fecha, plazoCuentaDias(undefined, 7)),
+      descripcion: `Factura ${numero} en caja`,
+      tipo: "almacen",
+      total: Math.round(venta.total),
+      debe,
+      ultimoPago: null,
+      estado: "vigente",
+      origen: "tienda",
+      medioPago: "cuenta",
+      lineas: (venta.lineas ?? []).map((l) => ({
+        nombre: l.nombre,
+        codigo: l.codigo,
+        monto: l.precio * l.cantidad,
+      })),
+      clienteNombre: venta.cliente,
+    });
+  }
+  data.ajustes.deudasCajaRestauradasEn = new Date().toISOString();
+  await guardarBase(data);
+  return data;
+}
+
 export async function leerCuentas() {
-  await archivarClientesRegistrados();
+  await restaurarDeudasCajaRecientes();
   return sincronizarUsuariosCuenta();
 }
 

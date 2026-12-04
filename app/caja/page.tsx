@@ -75,9 +75,11 @@ export default async function CajaPage({
 
   const operador = usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email));
   const franquiciaId =
-    sesion.rol === "franquiciado"
-      ? operador?.franquiciaId || operador?.id || ""
-      : operador?.franquiciaId || "";
+    sesion.rol === "admin"
+      ? ""
+      : sesion.rol === "franquiciado"
+        ? operador?.franquiciaId || operador?.id || ""
+        : operador?.franquiciaId || "";
   const stockLocal = franquiciaId ? stockFranquicias[franquiciaId] ?? {} : null;
   const ventasVisibles = franquiciaId
     ? ventas.filter((v) => v.franquiciaId === franquiciaId)
