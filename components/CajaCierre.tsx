@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ResumenArcaVista } from "@/components/CajaArca";
 import { caja } from "@/components/caja-estilo";
 import { digitosMonto, formatoPesos, textoMonto } from "@/lib/format";
 import type { CargaPedidoCaja } from "@/lib/caja-pedido-web";
 import type { MedioPago } from "@/lib/medios-pago";
-import { etiquetaFormaPago, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
-import type { PersonaCaja } from "@/components/CajaDeposito";
-import { CajaBuscarCliente } from "@/components/CajaBuscarCliente";
+import { etiquetaFormaPago, nombreVisible } from "@/lib/venta-texto";
+import type { DeudaCaja, PersonaCaja } from "@/components/CajaDeposito";
 
 export type PagoCierre = string;
 
@@ -59,7 +59,8 @@ export function CajaCierre({
   comprobante,
   medios,
   ventas,
-  permitirSaltearCae = false,
+  deudas = [],
+  arca = null,
   impedirDeudas = false,
   onVolver,
   onCobrar,
@@ -78,7 +79,8 @@ export function CajaCierre({
   comprobante: ComprobanteCaja | null;
   medios: MedioPago[];
   ventas: VentaRapida[];
-  permitirSaltearCae?: boolean;
+  deudas?: DeudaCaja[];
+  arca?: ResumenArcaVista | null;
   impedirDeudas?: boolean;
   onVolver: () => void;
   onCobrar: (datos: {
@@ -102,8 +104,6 @@ export function CajaCierre({
   const [entrega, setEntrega] = useState("");
   const [efectivoMixto, setEfectivoMixto] = useState("");
   const [transferenciaMixto, setTransferenciaMixto] = useState("");
-  const [verVentas, setVerVentas] = useState(false);
-  const [sinCae, setSinCae] = useState(false);
   const [aviso, setAviso] = useState("");
   const campoEntrega = useRef<HTMLInputElement>(null);
   const medio = medios.find((m) => m.id === pago) ?? efectivoInicial;
@@ -116,18 +116,29 @@ export function CajaCierre({
   const pagoCubre = !esEfectivo || entregaNum === 0 || entregaNum >= total;
   const listoTerminar = esEfectivo && entregaNum >= total;
   const vuelto = listoTerminar ? entregaNum - total : 0;
+  const electronico = esMixto || medio?.mixto === true || medio?.electronico === true || (!medio?.efectivo && /transfer|tarjeta|d[eé]bito|qr|mercado/i.test(medio?.nombre ?? ""));
+  const pasaTope = Boolean(arca && arca.cfg.topeMensual > 0 && arca.facturado + total > arca.cfg.topeMensual);
+  let caeDisponible = Boolean(arca?.cfg.emisionActiva && arca.cfg.listo);
+  if (caeDisponible && arca?.cfg.modoCae === "solo_electronicos" && !electronico) caeDisponible = false;
+  if (caeDisponible && pasaTope && arca?.cfg.modoCae !== "tope_sigue_electronicos") caeDisponible = false;
+  if (caeDisponible && pasaTope && arca?.cfg.modoCae === "tope_sigue_electronicos" && !electronico) caeDisponible = false;
+  const [pedirCae, setPedirCae] = useState(caeDisponible);
+  useEffect(() => {
+    setPedirCae(caeDisponible);
+  }, [caeDisponible]);
   const faltaMixto = total - efectivoNum - transferenciaNum;
 
   useEffect(() => {
     if (esEfectivo) campoEntrega.current?.focus();
   }, [esEfectivo]);
 
-  function elegir(persona: PersonaCaja | null) {
-    setElegido(persona);
-    setNombre(persona ? nombreVisible(persona) : "Cliente genérico");
-    setAviso("");
-    onCliente?.(persona);
-  }
+  const deudaCliente = elegido
+    ? deudas.find(
+        (d) =>
+          (d.clienteId && d.clienteId === elegido.id) ||
+          (elegido.email.includes("@") && d.email.trim().toLowerCase() === elegido.email.trim().toLowerCase()),
+      )
+    : undefined;
 
   function cobrar() {
     if (esMixto) {
@@ -148,7 +159,7 @@ export function CajaCierre({
         clienteId: cliente.clienteId,
         efectivoMixto: efectivoNum,
         transferenciaMixto: transferenciaNum,
-        omitirCae: sinCae,
+        omitirCae: !pedirCae,
       });
       return;
     }
@@ -163,7 +174,7 @@ export function CajaCierre({
       formaPago: medio?.nombre ?? "Contado",
       email: cliente.email,
       clienteId: cliente.clienteId,
-      omitirCae: sinCae,
+      omitirCae: !pedirCae,
     });
   }
 
@@ -204,6 +215,16 @@ export function CajaCierre({
       clienteId: cliente.clienteId,
     });
   }
+
+  useEffect(() => {
+    function tecla(e: KeyboardEvent) {
+      if (e.key !== "F9" || pending || comprobante) return;
+      e.preventDefault();
+      cobrar();
+    }
+    window.addEventListener("keydown", tecla);
+    return () => window.removeEventListener("keydown", tecla);
+  });
 
   if (comprobante) {
     return (
@@ -291,12 +312,24 @@ export function CajaCierre({
             </div>
           </div>
         ) : (
-          <CajaBuscarCliente
-            personas={personas}
-            elegido={elegido}
-            autoFocus
-            onElegir={elegir}
-          />
+          <div className={`${caja.panel} p-4`}>
+            <p className={caja.kicker}>Cliente</p>
+            <p className="mt-1 text-lg font-black">{nombre}</p>
+            <p className="text-sm text-neutral-600">Se elige en la caja, con F6. Acá no se cambia.</p>
+            {deudaCliente && deudaCliente.debe > 0 && (
+              <div className="mt-3 rounded border border-red-400 bg-red-50 px-3 py-2 text-sm">
+                <p className="font-black text-red-900">Deuda pendiente {formatoPesos(deudaCliente.debe)}</p>
+                <ul className="mt-1 space-y-1">
+                  {deudaCliente.tickets.map((t) => (
+                    <li key={`${t.numero}-${t.fecha}-${t.debe}`} className="flex justify-between gap-3">
+                      <span>{t.numero ? `Factura ${t.numero}` : "Ticket"} · {t.fecha}</span>
+                      <span className="font-bold">{formatoPesos(t.debe)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         )}
 
         <div
@@ -411,16 +444,6 @@ export function CajaCierre({
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              className={`${caja.boton} mt-2 w-full`}
-              onClick={() => {
-                setAviso("");
-                setEntrega(String(total));
-              }}
-            >
-              Paga justo {formatoPesos(total)}
-            </button>
           </div>
         )}
 
@@ -461,17 +484,23 @@ export function CajaCierre({
           </div>
         )}
 
-        {permitirSaltearCae && (
-          <button
-            type="button"
-            onClick={() => setSinCae((v) => !v)}
-            className={`w-full rounded-2xl border px-4 py-3 text-left text-sm font-bold ${
-              sinCae ? "border-cape bg-cape/10 text-cape" : "border-neutral-200 bg-white"
-            }`}
-          >
-            {sinCae ? "Esta venta no se factura con CAE" : "Facturar esta venta sin CAE"}
-          </button>
-        )}
+        <label className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-sm font-bold ${pedirCae ? "border-emerald-600 bg-emerald-50" : "border-neutral-200 bg-white"}`}>
+          <input
+            type="checkbox"
+            className="mt-1 h-4 w-4"
+            checked={pedirCae}
+            disabled={!caeDisponible}
+            onChange={(e) => setPedirCae(e.target.checked)}
+          />
+          <span>
+            Pedir CAE
+            <span className="mt-1 block text-xs font-semibold text-neutral-600">
+              {caeDisponible
+                ? "Está marcada porque esta venta se factura con CAE y no se llegó al tope. Si la sacás, el comprobante cierra sin CAE."
+                : "Desmarcada: no se está facturando con CAE, este medio no lleva CAE, o ya se llegó al tope."}
+            </span>
+          </span>
+        </label>
         <div>
           <p className="mb-2 text-sm font-black">Forma de pago</p>
           <div className="grid grid-cols-2 gap-2">
@@ -498,30 +527,6 @@ export function CajaCierre({
             ))}
           </div>
         </div>
-
-        <button type="button" className={`${caja.boton} w-full`} onClick={() => setVerVentas((v) => !v)}>
-          {verVentas ? "Ocultar últimas ventas" : "Últimas ventas"}
-        </button>
-        {verVentas && (
-          <ul className="max-h-48 overflow-auto rounded-xl border border-neutral-200">
-            {ventas.length === 0 && (
-              <li className="px-3 py-2 text-sm">Hoy todavía no hay ventas cobradas.</li>
-            )}
-            {ventas.map((venta) => {
-              const hora = fechaHoraVenta(venta.creadoEn);
-              return (
-                <li key={venta.id} className="border-b border-neutral-100 px-3 py-2 text-sm last:border-0">
-                  <p className="font-bold">
-                    Factura {venta.numero} · {formatoPesos(venta.total)}
-                  </p>
-                  <p className="text-neutral-600">
-                    {hora.hora} · {venta.cliente} · {etiquetaFormaPago(venta.formaPago)}
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        )}
 
         <div className="grid gap-2 sm:grid-cols-2">
           <button type="button" disabled={pending} onClick={onVolver} className={caja.boton}>

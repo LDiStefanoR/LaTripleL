@@ -159,7 +159,52 @@ export default async function CajaPage({
           plazoCuenta: fiado?.plazoCuenta,
           permisosCaja: publico.permisosCaja,
         };
-      })}
+      }).concat(
+        cuentas.clientes
+          .filter(
+            (c) =>
+              c.activo !== false &&
+              !usuarios.some(
+                (u) =>
+                  u.id === c.id ||
+                  (c.email.includes("@") && normalizarEmail(u.email) === normalizarEmail(c.email)),
+              ),
+          )
+          .map((c) => ({
+            id: c.id,
+            nombre: c.nombre,
+            apellido: "",
+            codigo: "",
+            email: c.email,
+            rol: "cliente" as const,
+            franquiciaId: undefined,
+            reglasEmpleado: undefined,
+            telefono: c.telefono,
+            direccion: "",
+            cumpleanos: "",
+            documento: "",
+            nota: "",
+            descuento: 0,
+            cuentaWeb: false,
+            limiteAlmacen: c.limiteAlmacen,
+            limiteEfectivo: c.limiteEfectivo,
+            cuotasMaximas: c.cuotasMaximas ?? 6,
+            cuotasHabilitadas: c.cuotasHabilitadas,
+            interesModo: c.interesModo,
+            interes1: c.interes1,
+            interes2: c.interes2,
+            interes3: c.interes3,
+            interes6: c.interes6,
+            moraModo: c.moraModo ?? "escala",
+            moraPorcentaje: c.moraPorcentaje ?? 0,
+            moraCreditoModo: c.moraCreditoModo,
+            moraCreditoPorcentaje: c.moraCreditoPorcentaje,
+            moraCuentaModo: c.moraCuentaModo,
+            moraCuentaPorcentaje: c.moraCuentaPorcentaje,
+            plazoCuenta: c.plazoCuenta,
+            permisosCaja: undefined,
+          })),
+      )}
       compras={historial.map((v) => ({
         id: v.id,
         numero: v.numero,
@@ -177,6 +222,7 @@ export default async function CajaPage({
           );
           const politica = politicaDeCliente(cliente, ajustes);
           return {
+            clienteId: cliente.id,
             nombre: cliente.nombre,
             email: cliente.email,
             telefono: cliente.telefono,

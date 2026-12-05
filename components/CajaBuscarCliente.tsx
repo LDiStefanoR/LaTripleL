@@ -10,8 +10,10 @@ import { formatoPesos } from "@/lib/format";
 import { nombreVisible } from "@/lib/venta-texto";
 
 function deudaDe(persona: PersonaCaja, deudas: DeudaCaja[]) {
+  const porId = deudas.find((d) => d.clienteId && d.clienteId === persona.id);
+  if (porId) return porId;
   const email = persona.email.trim().toLowerCase();
-  const porMail = deudas.find((d) => d.email.trim().toLowerCase() === email);
+  const porMail = email.includes("@") ? deudas.find((d) => d.email.trim().toLowerCase() === email) : undefined;
   if (porMail) return porMail;
   const tel = persona.telefono.replace(/\D/g, "");
   if (tel.length < 8) return null;
@@ -133,7 +135,7 @@ export function PopupBuscarClientes({
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className={caja.kicker}>F4 · Clientes</p>
+            <p className={caja.kicker}>F6 · Clientes</p>
             <h2 className="font-display text-2xl font-bold">Buscar cliente</h2>
             <p className="text-sm text-neutral-600">Código, nombre y CUIT por separado. La lista cambia al tipear.</p>
           </div>
@@ -291,12 +293,16 @@ export function CajaBuscarCliente({
 
   useEffect(() => {
     function tecla(e: KeyboardEvent) {
-      if (e.key !== "F4") return;
+      if (e.key === "F4") {
+        setPopup(false);
+        return;
+      }
+      if (e.key !== "F6") return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "TEXTAREA" || t.isContentEditable)) return;
       e.preventDefault();
       setAlta(false);
-      setPopup(true);
+      setPopup((abierto) => !abierto);
     }
     window.addEventListener("keydown", tecla);
     return () => window.removeEventListener("keydown", tecla);
@@ -329,7 +335,7 @@ export function CajaBuscarCliente({
       setPopup(true);
       return;
     }
-    setAviso("No hay cliente con ese código. F4 para buscar.");
+    setAviso("No hay cliente con ese código. F6 para buscar.");
     onElegir(null);
   }
 
@@ -376,7 +382,7 @@ export function CajaBuscarCliente({
                   vaciar();
                 }
               }}
-              placeholder="Enter carga · F4 busca"
+              placeholder="Enter carga · F6 busca"
               className={`${caja.campo} mt-1 font-mono text-lg`}
               autoComplete="off"
             />
@@ -384,13 +390,13 @@ export function CajaBuscarCliente({
           <button
             type="button"
             className={`${caja.primario} h-12 px-4`}
-            title="Buscar cliente (F4)"
+            title="Buscar cliente (F6)"
             onClick={() => {
               setAlta(false);
               setPopup(true);
             }}
           >
-            F4
+            F6
           </button>
           <button
             type="button"
@@ -428,7 +434,7 @@ export function CajaBuscarCliente({
           </div>
         ) : (
           <p className="mt-2 text-sm text-neutral-600">
-            Vacío: consumidor final. Enter carga el código. F4 abre la lista en vivo.
+            Vacío: consumidor final. Enter carga el código. F6 abre la lista en vivo.
           </p>
         )}
         {aviso ? <p className="mt-2 text-sm font-bold text-rose-700">{aviso}</p> : null}

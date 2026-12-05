@@ -105,6 +105,7 @@ export type CompraCaja = {
 };
 
 export type DeudaCaja = {
+  clienteId?: string;
   nombre: string;
   email: string;
   telefono: string;

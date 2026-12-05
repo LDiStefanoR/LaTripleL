@@ -295,7 +295,7 @@ export function CajaPanel({
   useEffect(() => {
     if (vista !== "venta") return;
     function tecla(e: KeyboardEvent) {
-      if (e.key === "F4" || e.key === "F6") {
+      if (e.key === "F4") {
         e.preventDefault();
         setBuscarProductos((abierto) => !abierto);
       }
@@ -1313,7 +1313,8 @@ export function CajaPanel({
           pending={pending}
           comprobante={comprobante}
           medios={mediosPago}
-          permitirSaltearCae={arca?.cfg.permitirSaltearCae === true}
+          deudas={deudas}
+          arca={arca}
           impedirDeudas={!esAdmin && empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas === true}
           ventas={ventasOk.slice(0, 12).map((v) => ({
             id: v.id,

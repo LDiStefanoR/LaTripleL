@@ -62,7 +62,7 @@ function esElectronico(formaPago: string, medios: MedioPago[]) {
 }
 
 async function decidirCae(cfg: ArcaConfig, venta: VentaCaja, ventas: VentaCaja[]) {
-  if (venta.omitirCae && cfg.permitirSaltearCae) {
+  if (venta.omitirCae) {
     return { estado: "omitido" as const, error: "Esta venta se registró sin CAE." };
   }
   const medios = await leerMediosPago();
