@@ -808,8 +808,8 @@ export async function quitarMedioPagoCaja(form: FormData): Promise<EstadoDeposit
 
 export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await getSesion();
-  if (sesion?.rol !== "admin" && sesion?.rol !== "franquiciado") {
-    return { error: "Solo administración o el franquiciado pueden cargar empleados." };
+  if (sesion?.rol !== "admin" && sesion?.rol !== "superadmin" && sesion?.rol !== "franquiciado") {
+    return { error: "Solo administración, el superadministrador o el franquiciado pueden cargar empleados." };
   }
   const nombre = texto(form, "nombre");
   const telefono = texto(form, "telefono");
@@ -825,7 +825,12 @@ export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito
   if (permisos.length < 1) return { error: "Elegí al menos una parte del menú de caja." };
   const email = mail.includes("@") ? mail : `${digitos}@caja.latriplel`;
   const pedido = String(form.get("rol") ?? "caja");
-  const rol = sesion.rol === "admin" && pedido === "franquiciado" ? "franquiciado" : "caja";
+  const rol =
+    (sesion.rol === "admin" || sesion.rol === "superadmin") && pedido === "franquiciado"
+      ? "franquiciado"
+      : (sesion.rol === "admin" || sesion.rol === "superadmin") && pedido === "superadmin"
+        ? "superadmin"
+        : "caja";
   const dueno = (await listarUsuarios()).find((u) => u.email === sesion.email);
   const franquiciaId =
     rol === "franquiciado" ? undefined : sesion.rol === "franquiciado" ? dueno?.franquiciaId || dueno?.id : undefined;

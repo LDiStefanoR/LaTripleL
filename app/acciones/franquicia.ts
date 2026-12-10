@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { actualizarFranquicia, guardarFranquicia, guardarRecepcionFranquicia, leerFranquicias } from "@/lib/franquicias";
 import { cotizarPedidoFranquicia, crearPedidoFranquicia, leerPedidosFranquicia } from "@/lib/pedidos-franquicia";
+import { esSuperAdmin } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
-import { listarUsuarios } from "@/lib/usuarios";
+import { crearUsuarioAdmin, listarUsuarios } from "@/lib/usuarios";
 import { leerRubros } from "@/lib/rubros";
 import { leerProductos } from "@/lib/productos";
 
@@ -12,7 +14,7 @@ export type EstadoFranquicia = { error?: string; ok?: string } | null;
 async function franquiciaDeSesion() {
   const sesion = await getSesion();
   if (!sesion) return null;
-  if (sesion.rol === "admin") return { sesion, franquiciaId: "" };
+  if (esSuperAdmin(sesion.rol)) return { sesion, franquiciaId: "" };
   const usuario = (await listarUsuarios()).find((u) => u.email === sesion.email);
   if (!usuario) return null;
   const franquiciaId = usuario.rol === "franquiciado" ? usuario.franquiciaId || usuario.id : usuario.franquiciaId || "";
@@ -23,6 +25,11 @@ async function franquiciaDeSesion() {
 export async function pedirMercaderiaFranquicia(form: FormData): Promise<EstadoFranquicia> {
   const quien = await franquiciaDeSesion();
   if (!quien?.franquiciaId) return { error: "Solo una franquicia puede armar este pedido." };
+  const locales = await leerFranquicias();
+  const local = locales.find((f) => f.id === quien.franquiciaId);
+  if (local && local.recibePedidos === false) {
+    return { error: "El superadministrador no está recibiendo pedidos de esta franquicia." };
+  }
   let crudo: { productoId?: string; cantidad?: number }[] = [];
   try {
     crudo = JSON.parse(String(form.get("lineas") ?? "[]"));
@@ -40,12 +47,12 @@ export async function pedirMercaderiaFranquicia(form: FormData): Promise<EstadoF
   });
   if ("error" in resultado) return { error: resultado.error };
   revalidatePath("/caja");
-  return { ok: `Pedido ${resultado.numero} enviado a administración. No incluye proveedores.` };
+  return { ok: `Pedido ${resultado.numero} enviado al superadministrador. No incluye proveedores.` };
 }
 
 export async function cotizarFranquicia(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (sesion?.rol !== "admin") return { error: "Solo administración pone el precio a la franquicia." };
+  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador pone el precio a la franquicia." };
   let precios: { productoId?: string; precio?: number }[] = [];
   try {
     precios = JSON.parse(String(form.get("precios") ?? "[]"));
@@ -67,11 +74,72 @@ export async function cotizarFranquicia(form: FormData): Promise<EstadoFranquici
   };
 }
 
+export async function crearFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
+  const sesion = await getSesion();
+  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador carga franquicias." };
+  const nombre = String(form.get("nombre") ?? "").trim();
+  const titular = String(form.get("titular") ?? "").trim();
+  const direccion = String(form.get("direccion") ?? "").trim();
+  const telefono = String(form.get("telefono") ?? "").trim();
+  const pin = String(form.get("pin") ?? "").trim();
+  const mail = String(form.get("email") ?? "").trim();
+  const digitos = telefono.replace(/\D/g, "");
+  if (nombre.length < 2) return { error: "Ingresá el nombre de la franquicia." };
+  if (titular.length < 2) return { error: "Ingresá quién es el franquiciado." };
+  const email = mail.includes("@") ? mail : digitos.length >= 8 ? `${digitos}@caja.latriplel` : "";
+  if (!email.includes("@")) return { error: "Ingresá un mail o un teléfono del franquiciado." };
+  const creado = await crearUsuarioAdmin({
+    email,
+    nombre: titular,
+    password: pin,
+    rol: "franquiciado",
+  });
+  if ("error" in creado) return { error: creado.error };
+  await guardarFranquicia({
+    id: creado.usuario.id,
+    nombre,
+    direccion,
+    telefono,
+    titular,
+    recibePedidos: true,
+    creadoEn: new Date().toISOString(),
+  });
+  revalidatePath("/caja");
+  return { ok: `${nombre} quedó cargada. ${titular} entra con su clave y los pedidos llegan al superadministrador.` };
+}
+
+export async function actualizarFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
+  const sesion = await getSesion();
+  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador modifica franquicias." };
+  const resultado = await actualizarFranquicia(String(form.get("id") ?? ""), {
+    nombre: String(form.get("nombre") ?? ""),
+    direccion: String(form.get("direccion") ?? ""),
+    telefono: String(form.get("telefono") ?? ""),
+    titular: String(form.get("titular") ?? ""),
+  });
+  if ("error" in resultado) return { error: resultado.error };
+  revalidatePath("/caja");
+  return { ok: `${resultado.local.nombre} quedó actualizada.` };
+}
+
+export async function guardarRecepcionFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
+  const sesion = await getSesion();
+  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador decide qué franquicia recibe pedidos." };
+  const resultado = await guardarRecepcionFranquicia(String(form.get("id") ?? ""), form.get("recibe") === "1");
+  if ("error" in resultado) return { error: resultado.error };
+  revalidatePath("/caja");
+  return {
+    ok: resultado.local.recibePedidos
+      ? `${resultado.local.nombre} vuelve a recibir pedidos.`
+      : `${resultado.local.nombre} quedó en pausa: no le llegan pedidos.`,
+  };
+}
+
 export async function listarParaCaja() {
   const sesion = await getSesion();
   if (!sesion) return [];
   const pedidos = await leerPedidosFranquicia();
-  if (sesion.rol === "admin") return pedidos;
+  if (esSuperAdmin(sesion.rol)) return pedidos;
   const quien = await franquiciaDeSesion();
   if (!quien?.franquiciaId) return [];
   return pedidos.filter((p) => p.franquiciaId === quien.franquiciaId);

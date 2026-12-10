@@ -1043,6 +1043,50 @@ export async function reasignarEmailFiado(anterior: string, nuevo: string) {
   await guardarBase(data);
 }
 
+export async function abrirCuentaDeuda(datos: {
+  id?: string;
+  nombre: string;
+  telefono?: string;
+  email?: string;
+}) {
+  const data = await leerBase();
+  const nombre = datos.nombre.trim();
+  const email = datos.email?.includes("@") ? normalizarEmail(datos.email) : "";
+  const tel = (datos.telefono ?? "").replace(/\D/g, "");
+  let cliente = datos.id ? data.clientes.find((c) => c.id === datos.id) : undefined;
+  if (!cliente && email) {
+    cliente = data.clientes.find((c) => normalizarEmail(c.email) === email);
+  }
+  if (!cliente && tel.length >= 8) {
+    const porTel = data.clientes.filter((c) => c.telefono.replace(/\D/g, "") === tel);
+    if (porTel.length === 1) cliente = porTel[0];
+  }
+  if (!cliente && nombre.length > 2) {
+    const clave = nombre.toLowerCase();
+    const porNombre = data.clientes.filter((c) => c.nombre.trim().toLowerCase() === clave);
+    if (porNombre.length === 1) cliente = porNombre[0];
+  }
+  if (!cliente) {
+    if (nombre.length < 2 || nombre.toLowerCase() === "cliente genérico") {
+      return { error: "Elegí un cliente cargado para dejar la venta en deuda." as const };
+    }
+    cliente = {
+      id: datos.id || `cli-${randomUUID().slice(0, 8)}`,
+      nombre,
+      telefono: datos.telefono?.trim() || "",
+      email,
+      pinInicial: "",
+      limiteAlmacen: data.ajustes.limiteAlmacenDefault || 50000,
+      limiteEfectivo: data.ajustes.limiteEfectivoDefault || 0,
+      aliasCbu: "",
+      activo: true,
+    };
+    data.clientes.push(cliente);
+    await guardarBase(data);
+  }
+  return { cliente };
+}
+
 export async function asegurarClienteCredito(datos: {
   email: string;
   nombre: string;

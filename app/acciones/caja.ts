@@ -8,7 +8,7 @@ import {
   guardarStockProducto,
   registrarVentaCaja,
 } from "@/lib/caja";
-import { agregarTicket, asegurarClienteCredito, leerCuentas } from "@/lib/cuentas";
+import { abrirCuentaDeuda, agregarTicket } from "@/lib/cuentas";
 import { precioConDescuentoCliente, precioLista } from "@/lib/precios";
 import { leerAjustes } from "@/lib/ajustes";
 import { leerProductos } from "@/lib/productos";
@@ -65,7 +65,7 @@ async function empleadoDeTurno(form: FormData) {
   }
   const usuarios = await listarUsuarios();
   const id = String(form.get("empleadoId") ?? "").trim();
-  const operativo = (rol: string) => rol === "caja" || rol === "admin" || rol === "franquiciado";
+  const operativo = (rol: string) => rol === "caja" || rol === "admin" || rol === "superadmin" || rol === "franquiciado";
   const porId = usuarios.find((u) => u.id === id && operativo(u.rol));
   const porSesion = usuarios.find(
     (u) => normalizarEmail(u.email) === normalizarEmail(sesion.email) && operativo(u.rol),
@@ -245,9 +245,7 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
   if (!sesion) return { error: "Solo caja o administración pueden cobrar." };
   const email = String(form.get("email") ?? "").trim();
   const nombre = String(form.get("cliente") ?? "").trim();
-  if (!email.includes("@")) {
-    return { error: "Elegí un cliente cargado para dejar la venta en deuda." };
-  }
+  const clienteIdForm = String(form.get("clienteId") ?? "").trim();
   const turno = await empleadoDeTurno(form);
   if ("error" in turno) return { error: turno.error };
   if (turno.reglas.impedirCobrarDeudas) return { error: "No podés cobrar deudas." };
@@ -256,11 +254,19 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
   const armado = await lineasCobradas(form);
   if ("error" in armado) return { error: armado.error };
   const { lineas } = armado;
+  const cuenta = await abrirCuentaDeuda({
+    id: clienteIdForm,
+    nombre,
+    telefono: String(form.get("telefono") ?? ""),
+    email,
+  });
+  if ("error" in cuenta || !cuenta.cliente) return { error: cuenta.error || "No se pudo abrir la cuenta del cliente." };
+  const fiado = cuenta.cliente;
   const resultado = await registrarVentaCaja({
     empleado: turno.empleado,
     empleadoEmail: turno.empleadoEmail,
-    cliente: nombre || email,
-    clienteId: String(form.get("clienteId") ?? ""),
+    cliente: fiado.nombre || nombre || email,
+    clienteId: fiado.id,
     formaPago: "deuda",
     lineas,
   });
@@ -268,31 +274,6 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
   after(() =>
     facturarVentaCajaEnSegundoPlano(resultado.venta.id, String(form.get("documento") ?? "")),
   );
-
-  const cuentas = await leerCuentas();
-  const emailNorm = normalizarEmail(email);
-  const telefono = String(form.get("telefono") ?? "");
-  const tel = telefono.replace(/\D/g, "");
-  let fiado = cuentas.clientes.find((c) => normalizarEmail(c.email) === emailNorm);
-  if (!fiado && tel.length >= 8) {
-    const porTel = cuentas.clientes.filter((c) => c.telefono.replace(/\D/g, "") === tel);
-    if (porTel.length === 1) fiado = porTel[0];
-  }
-  if (!fiado) {
-    const creado = await asegurarClienteCredito({
-      email,
-      nombre: nombre || email,
-      telefono,
-      limiteAlmacen: cuentas.ajustes.limiteAlmacenDefault,
-      limiteEfectivo: cuentas.ajustes.limiteEfectivoDefault,
-      credito: true,
-    });
-    fiado = creado.cliente;
-  }
-  if (!fiado) {
-    await anularVentaCaja(resultado.venta.id);
-    return { error: "No se pudo abrir la cuenta del cliente." };
-  }
   const ticket = await agregarTicket({
     clienteId: fiado.id,
     numero: String(resultado.venta.numero),

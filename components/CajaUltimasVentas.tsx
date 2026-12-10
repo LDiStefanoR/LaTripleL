@@ -8,6 +8,7 @@ import { formatoPesos } from "@/lib/format";
 import { etiquetaFormaPago, fechaHoraVenta } from "@/lib/venta-texto";
 
 type Props = {
+  modo?: "devolucion" | "reimprimir";
   ventas: VentaCaja[];
   onCerrar: () => void;
   onHecho: (mensaje: { ok?: string; error?: string }) => void;
@@ -32,7 +33,7 @@ function estadoVenta(v: VentaCaja) {
   return parcial ? "devolución parcial" : "devuelta";
 }
 
-export function CajaUltimasVentas({ ventas, onCerrar, onHecho }: Props) {
+export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHecho }: Props) {
   const [detalleId, setDetalleId] = useState<string | null>(null);
   const [cantidades, setCantidades] = useState<Record<string, number>>({});
   const [paso, setPaso] = useState<Paso>("lista");
@@ -110,7 +111,9 @@ export function CajaUltimasVentas({ ventas, onCerrar, onHecho }: Props) {
 
   const titulo =
     paso === "lista"
-      ? "↩️ Devoluciones y reimpresiones"
+      ? modo === "reimprimir"
+        ? "🖨️ Reimprimir"
+        : "↩️ Devolución"
       : paso === "detalle"
         ? `🧾 Factura ${venta?.numero ?? ""}`
         : paso === "devolver"
@@ -126,7 +129,9 @@ export function CajaUltimasVentas({ ventas, onCerrar, onHecho }: Props) {
             <h2 className="font-display text-2xl font-bold">{titulo}</h2>
             {paso === "lista" && (
               <p className="mt-1 text-sm text-neutral-600">
-                Tocá un comprobante para ver los productos, reimprimir o hacer una devolución.
+                {modo === "reimprimir"
+                  ? "Tocá un comprobante para reimprimir el PDF o el ticket."
+                  : "Tocá un comprobante para devolver productos."}
               </p>
             )}
           </div>
@@ -219,24 +224,28 @@ export function CajaUltimasVentas({ ventas, onCerrar, onHecho }: Props) {
               })}
             </ul>
 
-            <div className="grid shrink-0 gap-2 border-t border-neutral-100 pt-3 sm:grid-cols-3">
-              <a
-                href={`/caja/comprobante/${venta.id}?formato=a4`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`${caja.boton} flex h-12 items-center justify-center gap-1`}
-              >
-                📄 Reimprimir PDF
-              </a>
-              <a
-                href={`/caja/comprobante/${venta.id}?formato=ticket`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`${caja.boton} flex h-12 items-center justify-center gap-1`}
-              >
-                🎟️ Reimprimir ticket
-              </a>
-              {!venta.anulada ? (
+            <div className={`grid shrink-0 gap-2 border-t border-neutral-100 pt-3 ${modo === "reimprimir" ? "sm:grid-cols-2" : ""}`}>
+              {modo === "reimprimir" && (
+                <>
+                  <a
+                    href={`/caja/comprobante/${venta.id}?formato=a4`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`${caja.boton} flex h-12 items-center justify-center gap-1`}
+                  >
+                    📄 Reimprimir PDF
+                  </a>
+                  <a
+                    href={`/caja/comprobante/${venta.id}?formato=ticket`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`${caja.boton} flex h-12 items-center justify-center gap-1`}
+                  >
+                    🎟️ Reimprimir ticket
+                  </a>
+                </>
+              )}
+              {modo === "devolucion" && !venta.anulada ? (
                 <button
                   type="button"
                   className={`${caja.primario} flex h-12 items-center justify-center gap-1`}
@@ -244,11 +253,12 @@ export function CajaUltimasVentas({ ventas, onCerrar, onHecho }: Props) {
                 >
                   ↩️ Hacer devolución
                 </button>
-              ) : (
+              ) : null}
+              {modo === "devolucion" && venta.anulada ? (
                 <p className="flex h-12 items-center justify-center text-sm font-semibold text-neutral-500">
                   Comprobante anulado
                 </p>
-              )}
+              ) : null}
             </div>
           </div>
         )}

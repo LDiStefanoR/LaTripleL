@@ -378,6 +378,15 @@ export function PedidoProveedorPanel({
         </div>
         <aside className={`${caja.panel} p-4`}>
           <p className="font-display text-xl font-bold">A pedir</p>
+          <p className="mt-1 text-sm font-semibold text-neutral-600">
+            {lineas.reduce((suma, l) => suma + l.cantidad, 0)} unidades · costo{" "}
+            {formatoPesos(
+              lineas.reduce((suma, l) => {
+                const producto = catalogo.find((p) => p.id === l.id);
+                return suma + (producto?.costo ?? 0) * l.cantidad;
+              }, 0),
+            )}
+          </p>
           <ul className="mt-3 max-h-80 space-y-2 overflow-auto">
             {lineas.length === 0 && <li className="text-sm text-neutral-500">Todavía no elegiste productos.</li>}
             {lineas.map((linea) => {
@@ -391,6 +400,9 @@ export function PedidoProveedorPanel({
                   </span>
                   <span className="text-right font-black">
                     {linea.cantidad}
+                    <span className="block text-xs font-semibold text-neutral-500">
+                      {producto.costo == null ? "Sin costo" : formatoPesos(producto.costo * linea.cantidad)}
+                    </span>
                     {minimoPedido(linea.id) > 0 && (
                       <span className="block text-xs font-semibold text-neutral-500">Ya entraron {minimoPedido(linea.id)}</span>
                     )}

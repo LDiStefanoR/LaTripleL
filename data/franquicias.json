@@ -1,0 +1,12 @@
+[
+  {
+    "id": "garay-1005",
+    "nombre": "La Triple L",
+    "direccion": "Calle Garay 1005",
+    "telefono": "",
+    "titular": "Casa central",
+    "casa": true,
+    "recibePedidos": true,
+    "creadoEn": "2026-12-06T00:00:00.000Z"
+  }
+]

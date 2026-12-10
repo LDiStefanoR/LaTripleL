@@ -4,7 +4,7 @@ import { leerAjustes } from "@/lib/ajustes";
 import { leerCuentas, listarCreditosPendientes, listarFichasAdmin } from "@/lib/cuentas";
 import { listarPedidos } from "@/lib/pedidos";
 import { contarAlertasAdmin } from "@/app/acciones/cuentas";
-import { leerVentasCaja, ultimoNumeroConCae, ultimoNumeroVenta, ventasDelDia } from "@/lib/caja";
+import { leerVentasCaja, ultimoNumeroConCae, ultimoNumeroSinCae, ventasDelDia } from "@/lib/caja";
 import { resumenArcaOperativo } from "@/lib/arca-caja";
 import { leerRetirosCaja } from "@/lib/retiros-caja";
 import {
@@ -20,6 +20,7 @@ import { precioLista } from "@/lib/precios";
 import { leerMediosPago } from "@/lib/medios-pago";
 import { leerArqueo } from "@/lib/arqueo-caja";
 import { leerIncidencias } from "@/lib/incidencias";
+import { leerFranquicias } from "@/lib/franquicias";
 import { leerPedidosFranquicia } from "@/lib/pedidos-franquicia";
 import { leerStockFranquicias } from "@/lib/stock-franquicia";
 import { leerProductos } from "@/lib/productos";
@@ -43,13 +44,12 @@ export default async function CajaPage({
   const params = await searchParams;
   const vistaPedidos = (Array.isArray(params.vista) ? params.vista[0] : params.vista) === "pedidos";
 
-  const [ajustes, productos, ventas, historial, ultima, proveedores, pedidosProveedor, regularizaciones, entradas, usuarios, cuentas, mediosPago, alertasIniciales, retiros, comprobantes, pedidosWeb, creditos, arca, pedidosFranquicia, stockFranquicias, incidencias, arqueo] =
+  const [ajustes, productos, ventas, historial, proveedores, pedidosProveedor, regularizaciones, entradas, usuarios, cuentas, mediosPago, alertasIniciales, retiros, comprobantes, pedidosWeb, creditos, arca, pedidosFranquicia, stockFranquicias, incidencias, arqueo] =
     await Promise.all([
       leerAjustes(),
       leerProductos(),
       ventasDelDia(),
       leerVentasCaja(),
-      ultimoNumeroVenta(),
       leerProveedores(),
       leerPedidosProveedor(),
       leerRegularizaciones(),
@@ -74,30 +74,33 @@ export default async function CajaPage({
   ]);
 
   const operador = usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email));
-  const franquiciaId =
-    sesion.rol === "admin"
-      ? ""
-      : sesion.rol === "franquiciado"
-        ? operador?.franquiciaId || operador?.id || ""
-        : operador?.franquiciaId || "";
+  const central = sesion.rol === "admin" || sesion.rol === "superadmin";
+  const franquiciaId = central
+    ? ""
+    : sesion.rol === "franquiciado"
+      ? operador?.franquiciaId || operador?.id || ""
+      : operador?.franquiciaId || "";
   const stockLocal = franquiciaId ? stockFranquicias[franquiciaId] ?? {} : null;
   const ventasVisibles = franquiciaId
     ? ventas.filter((v) => v.franquiciaId === franquiciaId)
-    : sesion.rol === "admin"
+    : central
       ? ventas
       : ventas.filter((v) => !v.franquiciaId);
   const historialVisible = franquiciaId
     ? historial.filter((v) => v.franquiciaId === franquiciaId)
-    : sesion.rol === "admin"
+    : central
       ? historial
       : historial.filter((v) => !v.franquiciaId);
+
+  const locales = central ? await leerFranquicias() : [];
 
   return (
     <CajaPanel
       empleado={sesion.nombre}
       cajaUsuarioId={usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email))?.id ?? ""}
       esAdmin={sesion.rol === "admin"}
-      ultimaFactura={ultima}
+      esSuper={central}
+      ultimaFactura={ultimoNumeroSinCae(historial)}
       ultimaFacturaCae={ultimoNumeroConCae(historial)}
       ventas={ventasVisibles}
       historial={historialVisible}
@@ -277,6 +280,7 @@ export default async function CajaPage({
       pedidosFranquicia={
         franquiciaId ? pedidosFranquicia.filter((p) => p.franquiciaId === franquiciaId) : pedidosFranquicia
       }
+      franquicias={locales}
       incidencias={incidencias}
       arqueo={arqueo}
       pedidosWeb={pedidosWeb}

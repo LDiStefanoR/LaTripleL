@@ -1,4 +1,4 @@
-export type RolUsuario = "admin" | "cliente" | "caja" | "franquiciado";
+export type RolUsuario = "admin" | "superadmin" | "cliente" | "caja" | "franquiciado";
 
 export type EstadoCuenta = "pendiente" | "activa" | "rechazada";
 

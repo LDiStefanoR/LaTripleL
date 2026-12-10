@@ -132,13 +132,24 @@ export function CajaCierre({
     if (esEfectivo) campoEntrega.current?.focus();
   }, [esEfectivo]);
 
-  const deudaCliente = elegido
-    ? deudas.find(
-        (d) =>
-          (d.clienteId && d.clienteId === elegido.id) ||
-          (elegido.email.includes("@") && d.email.trim().toLowerCase() === elegido.email.trim().toLowerCase()),
-      )
-    : undefined;
+  const deudaCliente = (() => {
+    if (elegido) {
+      const porId = deudas.find((d) => d.clienteId && d.clienteId === elegido.id);
+      if (porId) return porId;
+      if (elegido.email.includes("@")) {
+        const porMail = deudas.find(
+          (d) => d.email.trim().toLowerCase() === elegido.email.trim().toLowerCase(),
+        );
+        if (porMail) return porMail;
+      }
+    }
+    const clave = nombre.trim().toLowerCase();
+    if (clave.length > 2 && clave !== "cliente genérico") {
+      const porNombre = deudas.filter((d) => d.nombre.trim().toLowerCase() === clave);
+      if (porNombre.length === 1) return porNombre[0];
+    }
+    return undefined;
+  })();
 
   function cobrar() {
     if (esMixto) {
@@ -190,21 +201,21 @@ export function CajaCierre({
         cliente: pedidoWeb.cliente || "Cliente genérico",
         email: pedidoWeb.email || ficha?.email || "",
         telefono: pedidoWeb.telefono || ficha?.telefono || "",
-        clienteId: ficha?.id,
+        clienteId: deudaCliente?.clienteId || ficha?.id,
       };
     }
     return {
       cliente: nombre.trim() || "Cliente genérico",
-      email: elegido?.email ?? "",
-      telefono: elegido?.telefono ?? "",
-      clienteId: elegido?.id,
+      email: elegido?.email || deudaCliente?.email || "",
+      telefono: elegido?.telefono || deudaCliente?.telefono || "",
+      clienteId: deudaCliente?.clienteId || elegido?.id,
     };
   }
 
   function deuda() {
     const cliente = datosCliente();
-    if (!cliente.email.includes("@")) {
-      setAviso("Elegí un cliente cargado para dejar la venta en deuda.");
+    if (!cliente.clienteId && cliente.cliente.trim().toLowerCase() === "cliente genérico") {
+      setAviso("Elegí el cliente en la caja con F6 para dejar la venta en deuda.");
       return;
     }
     setAviso("");

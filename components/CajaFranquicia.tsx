@@ -2,7 +2,8 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { cotizarFranquicia, pedirMercaderiaFranquicia } from "@/app/acciones/franquicia";
+import { actualizarFranquiciaCaja, cotizarFranquicia, crearFranquiciaCaja, guardarRecepcionFranquiciaCaja, pedirMercaderiaFranquicia } from "@/app/acciones/franquicia";
+import type { FranquiciaLocal } from "@/lib/franquicias";
 import { caja } from "@/components/caja-estilo";
 import { formatoPesos, nombreVitrina } from "@/lib/format";
 import type { PedidoFranquicia } from "@/lib/pedidos-franquicia";
@@ -52,7 +53,7 @@ export function PedidoFranquiciaPanel({
       <p className={caja.kicker}>Franquicia</p>
       <h2 className="font-display text-3xl font-bold">Pedir mercadería</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
-        Armás el pedido con lo que te falta. Va agrupado por la sección que definió administración. Los proveedores no se muestran.
+        Armás el pedido con lo que te falta. Llega al superadministrador, agrupado por sección. Los proveedores no se muestran.
       </p>
       {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
       <div className="mt-4 flex gap-2 overflow-x-auto">
@@ -112,14 +113,17 @@ export function PedidoFranquiciaPanel({
 
 export function AdminFranquicias({
   pedidos,
+  locales = [],
   onVolver,
 }: {
   pedidos: PedidoFranquicia[];
+  locales?: FranquiciaLocal[];
   onVolver: () => void;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [aviso, setAviso] = useState("");
+  const [editando, setEditando] = useState<string | null>(null);
   const [precios, setPrecios] = useState<Record<string, string>>({});
 
   function guardar(pedido: PedidoFranquicia, entregar: boolean) {
@@ -145,10 +149,104 @@ export function AdminFranquicias({
 
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
-      <p className={caja.kicker}>Administración</p>
-      <h2 className="font-display text-3xl font-bold">Pedidos de franquicia</h2>
+      <p className={caja.kicker}>Superadministrador</p>
+      <h2 className="font-display text-3xl font-bold">Franquicias</h2>
       <p className="mt-2 text-sm text-neutral-600">
-        Llega el pedido armado por sección. Ponés el precio de reventa a la franquicia. Al entregarlo, suma el stock de ese local.
+        La actual es Calle Garay 1005. Podés modificarla o cargar una nueva. El franquiciado carga sus empleados y los pedidos llegan a digitalpresencialvip.
+      </p>
+      <form
+        className="mt-4 grid gap-2 rounded-2xl border border-neutral-200 bg-white p-4 sm:grid-cols-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const data = new FormData(form);
+          setAviso("");
+          start(async () => {
+            const r = await crearFranquiciaCaja(data);
+            setAviso(r?.ok || r?.error || "");
+            if (r?.ok) {
+              form.reset();
+              router.refresh();
+            }
+          });
+        }}
+      >
+        <label className="text-sm font-bold">Nombre de la franquicia<input name="nombre" required className={`${caja.campo} mt-1`} /></label>
+        <label className="text-sm font-bold">Franquiciado<input name="titular" required className={`${caja.campo} mt-1`} /></label>
+        <label className="text-sm font-bold">Dirección<input name="direccion" className={`${caja.campo} mt-1`} /></label>
+        <label className="text-sm font-bold">Teléfono<input name="telefono" className={`${caja.campo} mt-1`} /></label>
+        <label className="text-sm font-bold">Mail<input name="email" className={`${caja.campo} mt-1`} /></label>
+        <label className="text-sm font-bold">Clave de ingreso<input name="pin" required className={`${caja.campo} mt-1`} /></label>
+        <button type="submit" disabled={pending} className={`${caja.primario} sm:col-span-2`}>
+          Cargar franquicia
+        </button>
+      </form>
+      <ul className="mt-4 space-y-2">
+        {locales.length === 0 && <li className="text-sm">Todavía no hay franquicias cargadas.</li>}
+        {locales.map((local) => (
+          <li key={local.id} className="rounded-2xl border border-neutral-200 bg-white px-3 py-2 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <span className="font-black">{local.nombre}</span>
+                {local.casa && <span className="ml-2 text-xs font-bold uppercase text-neutral-500">Actual</span>}
+                <span className="block text-neutral-600">{local.titular} · {local.direccion || "Sin dirección"}</span>
+              </span>
+              <span className="flex flex-wrap gap-2">
+                <button type="button" className={caja.boton} onClick={() => setEditando(editando === local.id ? null : local.id)}>
+                  Modificar
+                </button>
+                {!local.casa && (
+                  <button
+                    type="button"
+                    className={caja.boton}
+                    onClick={() => {
+                      const data = new FormData();
+                      data.set("id", local.id);
+                      data.set("recibe", local.recibePedidos ? "0" : "1");
+                      start(async () => {
+                        const r = await guardarRecepcionFranquiciaCaja(data);
+                        setAviso(r?.ok || r?.error || "");
+                        if (r?.ok) router.refresh();
+                      });
+                    }}
+                  >
+                    {local.recibePedidos ? "Recibe pedidos" : "Pedidos en pausa"}
+                  </button>
+                )}
+              </span>
+            </div>
+            {editando === local.id && (
+              <form
+                className="mt-3 grid gap-2 sm:grid-cols-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  data.set("id", local.id);
+                  start(async () => {
+                    const r = await actualizarFranquiciaCaja(data);
+                    setAviso(r?.ok || r?.error || "");
+                    if (r?.ok) {
+                      setEditando(null);
+                      router.refresh();
+                    }
+                  });
+                }}
+              >
+                <label className="text-xs font-bold">Nombre<input name="nombre" defaultValue={local.nombre} required className={`${caja.campo} mt-1`} /></label>
+                <label className="text-xs font-bold">Titular<input name="titular" defaultValue={local.titular} className={`${caja.campo} mt-1`} /></label>
+                <label className="text-xs font-bold">Dirección<input name="direccion" defaultValue={local.direccion} className={`${caja.campo} mt-1`} /></label>
+                <label className="text-xs font-bold">Teléfono<input name="telefono" defaultValue={local.telefono} className={`${caja.campo} mt-1`} /></label>
+                <button type="submit" disabled={pending} className={`${caja.primario} sm:col-span-2`}>
+                  Guardar cambios
+                </button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+      <h3 className="mt-8 font-display text-2xl font-bold">Pedidos que llegaron</h3>
+      <p className="mt-2 text-sm text-neutral-600">
+        Ponés el precio de reventa. Al entregar, la mercadería entra en el stock de esa franquicia.
       </p>
       {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
       <ul className="mt-4 space-y-4">

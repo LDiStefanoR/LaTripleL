@@ -90,8 +90,15 @@ export async function ultimoNumeroVenta() {
   return ventas.reduce((max, v) => Math.max(max, v.numero || 0), 0);
 }
 
-export function ultimoNumeroConCae(ventas: { numero: number; fiscal?: { cae?: string } }[]) {
-  return ventas.reduce((max, v) => (v.fiscal?.cae ? Math.max(max, v.numero || 0) : max), 0);
+export function ultimoNumeroSinCae(ventas: { numero: number; fiscal?: { cae?: string } }[]) {
+  return ventas.reduce((max, v) => (v.fiscal?.cae ? max : Math.max(max, v.numero || 0)), 0);
+}
+
+export function ultimoNumeroConCae(ventas: { fiscal?: { cae?: string; numeroAfip?: number } }[]) {
+  return ventas.reduce(
+    (max, v) => (v.fiscal?.cae && v.fiscal.numeroAfip ? Math.max(max, v.fiscal.numeroAfip) : max),
+    0,
+  );
 }
 
 export async function ventasDeCliente(datos: { clienteId: string; nombre: string }) {

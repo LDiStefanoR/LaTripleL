@@ -6,6 +6,7 @@ export const PASSWORD_ADMIN_SEMILLA = "Oficina123";
 const ALIAS_ADMIN = new Set([
   "digitalpreseciavip@gmail.com",
   "digitalpresenciavip@gmail.com",
+  "digitalpresencialvip@gmail.com",
 ]);
 
 export function normalizarEmailLogin(email: string) {

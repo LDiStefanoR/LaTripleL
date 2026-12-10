@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import { Children, useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   crearRubro,
@@ -34,6 +34,9 @@ import {
 import { guardarDatosLocal, leerDatosLocal } from "@/app/acciones/local";
 import { guardarConfigArqueoCaja } from "@/app/acciones/turno";
 import { CajaArca, type ResumenArcaVista } from "@/components/CajaArca";
+import { AdminFranquicias } from "@/components/CajaFranquicia";
+import type { FranquiciaLocal } from "@/lib/franquicias";
+import type { PedidoFranquicia } from "@/lib/pedidos-franquicia";
 import { DEMORA_ENTREGA_BASE, type DatosLocal } from "@/lib/datos-local";
 import { AdminImagesForm } from "@/components/AdminImagesForm";
 import { caja } from "@/components/caja-estilo";
@@ -116,7 +119,7 @@ export type DeudaCaja = {
 };
 
 type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "inventario";
-type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local" | "arca" | "arqueo";
+type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local" | "arca" | "arqueo" | "franquicias";
 type ModoDeposito = "stock" | "mantenimiento" | "clientes" | "productos";
 
 const BOTON = caja.botonAlto;
@@ -133,6 +136,9 @@ export function CajaDeposito({
   compras,
   deudas,
   esAdmin,
+  esSuper = false,
+  franquicias = [],
+  pedidosFranquicia = [],
   etiqueta,
   fichaProductos,
   fichaRubros,
@@ -163,6 +169,9 @@ export function CajaDeposito({
   compras: CompraCaja[];
   deudas: DeudaCaja[];
   esAdmin: boolean;
+  esSuper?: boolean;
+  franquicias?: FranquiciaLocal[];
+  pedidosFranquicia?: PedidoFranquicia[];
   etiqueta: Record<string, string>;
   fichaProductos: Producto[];
   fichaRubros: Rubro[];
@@ -325,61 +334,76 @@ export function CajaDeposito({
       <section className="mx-auto max-w-5xl px-4 py-6">
         <h2 className="font-display text-3xl font-bold">Mantenimiento</h2>
         {aviso}
-        <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          {(esAdmin || franquiciaId) && (
-            <button type="button" className={BOTON} onClick={() => setMant("empleados")}>
-              Empleados
-            </button>
-          )}
-          {esAdmin && (
-            <button type="button" className={BOTON} onClick={() => setMant("proveedores")}>
-              Proveedores
-            </button>
-          )}
-          {!franquiciaId && (
-            <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
-              Secciones
-            </button>
-          )}
-          {!franquiciaId && (
-            <button type="button" className={BOTON} onClick={() => setMant("pagos")}>
-              Medios de pago
-            </button>
-          )}
-          {!franquiciaId && (
-            <button type="button" className={BOTON} onClick={() => setMant("productos")}>
-              Productos
-            </button>
-          )}
-          {!franquiciaId && (
-            <button type="button" className={BOTON} onClick={() => setMant("local")}>
-              Datos del local
-            </button>
-          )}
-          {esAdmin && (
-            <button type="button" className={BOTON} onClick={() => setMant("catalogo")}>
-              Catálogo web
-            </button>
-          )}
-          {esAdmin && (
-            <button type="button" className={BOTON} onClick={() => setMant("descuento")}>
-              Intereses créditos y cuentas corrientes
-            </button>
-          )}
-          {esAdmin && (
-            <button type="button" className={BOTON} onClick={() => setMant("envio")}>
-              Envío a domicilio
-            </button>
-          )}
-          {!franquiciaId && (
-            <button type="button" className={BOTON} onClick={() => setMant("arca")}>
-              ARCA
-            </button>
-          )}
-          {esAdmin && (
-            <button type="button" className={BOTON} onClick={() => setMant("arqueo")}>
-              Apertura y cierre de caja
-            </button>
+        <div className="mt-6 grid gap-8">
+          <GrupoMant titulo="El local">
+            {!franquiciaId && (
+              <button type="button" className={BOTON} onClick={() => setMant("local")}>
+                Datos del local
+              </button>
+            )}
+            {(esAdmin || esSuper || franquiciaId) && (
+              <button type="button" className={BOTON} onClick={() => setMant("empleados")}>
+                Empleados
+              </button>
+            )}
+            {!franquiciaId && (
+              <button type="button" className={BOTON} onClick={() => setMant("pagos")}>
+                Medios de pago
+              </button>
+            )}
+            {esAdmin && (
+              <button type="button" className={BOTON} onClick={() => setMant("arqueo")}>
+                Apertura y cierre de caja
+              </button>
+            )}
+          </GrupoMant>
+          <GrupoMant titulo="Productos">
+            {!franquiciaId && (
+              <button type="button" className={BOTON} onClick={() => setMant("productos")}>
+                Productos
+              </button>
+            )}
+            {!franquiciaId && (
+              <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
+                Secciones
+              </button>
+            )}
+            {esAdmin && (
+              <button type="button" className={BOTON} onClick={() => setMant("proveedores")}>
+                Proveedores
+              </button>
+            )}
+          </GrupoMant>
+          <GrupoMant titulo="Web y cuentas">
+            {esAdmin && (
+              <button type="button" className={BOTON} onClick={() => setMant("catalogo")}>
+                Catálogo web
+              </button>
+            )}
+            {esAdmin && (
+              <button type="button" className={BOTON} onClick={() => setMant("envio")}>
+                Envío a domicilio
+              </button>
+            )}
+            {esAdmin && (
+              <button type="button" className={BOTON} onClick={() => setMant("descuento")}>
+                Intereses créditos y cuentas corrientes
+              </button>
+            )}
+          </GrupoMant>
+          <GrupoMant titulo="Facturación">
+            {!franquiciaId && (
+              <button type="button" className={BOTON} onClick={() => setMant("arca")}>
+                ARCA
+              </button>
+            )}
+          </GrupoMant>
+          {esSuper && (
+            <GrupoMant titulo="Superadministrador">
+              <button type="button" className={BOTON} onClick={() => setMant("franquicias")}>
+                Franquicias
+              </button>
+            </GrupoMant>
           )}
         </div>
         <button type="button" className={`${BOTON} mt-8`} onClick={onSalir}>
@@ -469,6 +493,10 @@ export function CajaDeposito({
 
   if (mant === "local") {
     return <DatosDelLocal onVolver={() => setMant("menu")} />;
+  }
+
+  if (mant === "franquicias") {
+    return <AdminFranquicias pedidos={pedidosFranquicia} locales={franquicias} onVolver={() => setMant("menu")} />;
   }
 
   if (mant === "pagos") {
@@ -627,11 +655,12 @@ export function CajaDeposito({
       personas={personas.filter((p) =>
         franquiciaId
           ? p.franquiciaId === franquiciaId || p.id === franquiciaId
-          : p.rol === "caja" || p.rol === "admin" || p.rol === "franquiciado",
+          : p.rol === "caja" || p.rol === "admin" || p.rol === "superadmin" || p.rol === "franquiciado",
       )}
       aviso={aviso}
       pending={pending}
       esAdmin={esAdmin}
+      esSuper={esSuper}
       onVolver={() => {
         setMensaje(null);
         setMant("menu");
@@ -677,6 +706,7 @@ function EmpleadosCaja({
   aviso,
   pending,
   esAdmin,
+  esSuper = false,
   clientes,
   onVolver,
   onCrear,
@@ -687,6 +717,7 @@ function EmpleadosCaja({
   aviso: ReactNode;
   pending: boolean;
   esAdmin: boolean;
+  esSuper?: boolean;
   clientes: PersonaCaja[];
   onVolver: () => void;
   onCrear: (data: FormData) => Promise<EstadoDeposito | null | void>;
@@ -717,7 +748,7 @@ function EmpleadosCaja({
           <CampoLocal nombre="email" etiqueta="Mail" defaultValue="" />
           <CampoLocal nombre="pin" etiqueta="PIN" defaultValue="" required />
         </div>
-        {esAdmin && (
+        {(esAdmin || esSuper) && (
           <label className="text-sm font-bold">
             Rol
             <select name="rol" defaultValue="caja" className={`${CAMPO} mt-1`}>
@@ -742,8 +773,10 @@ function EmpleadosCaja({
                   <p className="text-xs text-neutral-600">
                     {p.rol === "admin"
                       ? "Administración · todo el menú"
-                      : p.rol === "franquiciado"
-                        ? "Franquiciado · su caja, su stock y sus pedidos"
+                      : p.rol === "superadmin"
+                        ? "Superadministrador · franquicias y sus pedidos"
+                        : p.rol === "franquiciado"
+                          ? "Franquiciado · su caja, su stock y sus pedidos"
                         : permisos.map((permiso) => ETIQUETA_PERMISO_CAJA[permiso]).join(" · ")}
                   </p>
                   <p className="text-xs text-neutral-500">{p.telefono || p.email}</p>
@@ -1785,6 +1818,16 @@ function Secciones({
       <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>
         Volver
       </button>
+    </section>
+  );
+}
+
+function GrupoMant({ titulo, children }: { titulo: string; children: ReactNode }) {
+  if (Children.toArray(children).length === 0) return null;
+  return (
+    <section>
+      <h3 className="mb-2 text-xs font-black uppercase tracking-[0.16em] text-neutral-500">{titulo}</h3>
+      <div className="grid gap-3 sm:grid-cols-2">{children}</div>
     </section>
   );
 }

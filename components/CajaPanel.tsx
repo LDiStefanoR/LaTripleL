@@ -105,6 +105,7 @@ export function CajaPanel({
   ultimaFactura,
   ultimaFacturaCae = 0,
   esAdmin,
+  esSuper = false,
   proveedores,
   pedidosProveedor,
   regularizaciones,
@@ -135,6 +136,7 @@ export function CajaPanel({
   creditos,
   arca,
   pedidosFranquicia = [],
+  franquicias = [],
   vistaInicial = "inicio",
   permitirVentaSinStock = false,
   mostrarStockEnCaja = true,
@@ -151,6 +153,7 @@ export function CajaPanel({
   ultimaFactura: number;
   ultimaFacturaCae?: number;
   esAdmin: boolean;
+  esSuper?: boolean;
   proveedores: Proveedor[];
   pedidosProveedor: PedidoProveedor[];
   regularizaciones: RegularizacionStock[];
@@ -181,6 +184,7 @@ export function CajaPanel({
   creditos: CreditoPendiente[];
   arca?: ResumenArcaVista | null;
   pedidosFranquicia?: PedidoFranquicia[];
+  franquicias?: { id: string; nombre: string; direccion: string; telefono: string; titular: string; recibePedidos: boolean; creadoEn: string }[];
   vistaInicial?: Vista;
   permitirVentaSinStock?: boolean;
   mostrarStockEnCaja?: boolean;
@@ -209,12 +213,12 @@ export function CajaPanel({
   const [mensaje, setMensaje] = useState<EstadoCaja>(null);
   const [reloj, setReloj] = useState("");
   const empleadoTurno = useMemo(
-    () => personas.find((p) => p.id === cajaUsuarioId && (p.rol === "caja" || p.rol === "admin" || p.rol === "franquiciado")) ?? null,
+    () => personas.find((p) => p.id === cajaUsuarioId && (p.rol === "caja" || p.rol === "admin" || p.rol === "superadmin" || p.rol === "franquiciado")) ?? null,
     [personas, cajaUsuarioId],
   );
   const [buscarProductos, setBuscarProductos] = useState(false);
   const [turno, setTurno] = useState<"apertura" | "cierre" | null>(null);
-  const [ultimasAbiertas, setUltimasAbiertas] = useState(false);
+  const [ultimasModo, setUltimasModo] = useState<null | "devolucion" | "reimprimir">(null);
   const [deudaAbierta, setDeudaAbierta] = useState<string | null>(null);
   const panelDeudas = useRef<HTMLDivElement>(null);
   const [pending, start] = useTransition();
@@ -815,7 +819,7 @@ export function CajaPanel({
         <p className={caja.reloj}>{reloj || " "}</p>
         <p className={`${caja.meta} capitalize`}>{fecha}</p>
         <p className={caja.meta}>
-          Última factura: <span className={caja.metaFuerte}>{ultimaFactura || "—"}</span>
+          Última factura sin CAE: <span className={caja.metaFuerte}>{ultimaFactura || "—"}</span>
         </p>
         <p className={caja.meta}>
           Última FC con CAE: <span className={caja.metaFuerte}>{ultimaFacturaCae || "—"}</span>
@@ -831,10 +835,17 @@ export function CajaPanel({
             </button>
             <button
               type="button"
-              onClick={() => setUltimasAbiertas(true)}
+              onClick={() => setUltimasModo("devolucion")}
               className="rounded-xl bg-cape px-3 py-2 text-sm font-bold text-white transition hover:brightness-110"
             >
               ↩️ Devolución
+            </button>
+            <button
+              type="button"
+              onClick={() => setUltimasModo("reimprimir")}
+              className={caja.botonHeader}
+            >
+              🖨️ Reimprimir
             </button>
           </>
         )}
@@ -877,7 +888,7 @@ export function CajaPanel({
           onProductos={() => setVista("productos")}
           onMantenimiento={() => setVista("mantenimiento")}
           onReposicion={franquiciaId ? () => setVista("reposicion") : undefined}
-          onFranquicias={esAdmin ? () => setVista("franquicias") : undefined}
+          onFranquicias={esSuper ? () => setVista("franquicias") : undefined}
           onIncidencias={esAdmin ? () => setVista("incidencias") : undefined}
           onPedidos={() => setVista("pedidos")}
           onDeudas={
@@ -916,21 +927,6 @@ export function CajaPanel({
                 setCliente(persona ? nombreVisible(persona) : "Cliente genérico");
               }}
             />
-            {clienteVenta && lineas.length > 0 && (
-              <div className="mb-3 rounded-2xl border-2 border-movipack/40 bg-movipack/5 p-3">
-                <p className="mb-2 text-sm font-semibold text-neutral-700">
-                  Cliente {nombreVisible(clienteVenta)} · {unidades} ítems · {formatoPesos(total)}
-                </p>
-                <button
-                  type="button"
-                  disabled={pending}
-                  className={`${caja.primario} inline-flex h-12 w-full items-center justify-center gap-2 sm:w-auto`}
-                  onClick={generarPresupuesto}
-                >
-                  📄 Generar presupuesto PDF
-                </button>
-              </div>
-            )}
             <p className={caja.kicker}>Secciones</p>
             <div className="mt-2 flex gap-2 overflow-x-auto pb-2">
               {rubros.map((r) => (
@@ -1079,7 +1075,7 @@ export function CajaPanel({
               <button
                 type="button"
                 className={`${caja.boton} border-cape/30 text-cape`}
-                onClick={() => setUltimasAbiertas(true)}
+                onClick={() => setUltimasModo("devolucion")}
               >
                 ↩️ Devolución
               </button>
@@ -1198,13 +1194,22 @@ export function CajaPanel({
                   Factura {ultima.numero} · {ultima.cliente}
                 </p>
               )}
-              <button
-                type="button"
-                className="mt-2 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cape text-sm font-bold text-white shadow-md shadow-cape/25 transition hover:brightness-110"
-                onClick={() => setUltimasAbiertas(true)}
-              >
-                ↩️ Devolución / reimprimir
-              </button>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="flex h-12 items-center justify-center rounded-xl bg-cape text-sm font-bold text-white"
+                  onClick={() => setUltimasModo("devolucion")}
+                >
+                  ↩️ Devolución
+                </button>
+                <button
+                  type="button"
+                  className="flex h-12 items-center justify-center rounded-xl border border-neutral-300 bg-white text-sm font-bold"
+                  onClick={() => setUltimasModo("reimprimir")}
+                >
+                  🖨️ Reimprimir
+                </button>
+              </div>
             </div>
 
             <div className="grid shrink-0 gap-2 p-3 pt-0">
@@ -1276,10 +1281,11 @@ export function CajaPanel({
         />
       )}
 
-      {ultimasAbiertas && (
+      {ultimasModo && (
         <CajaUltimasVentas
+          modo={ultimasModo}
           ventas={historial.length > 0 ? historial : ventas}
-          onCerrar={() => setUltimasAbiertas(false)}
+          onCerrar={() => setUltimasModo(null)}
           onHecho={(r) => {
             setMensaje(r);
             if (r.ok) {
@@ -1409,6 +1415,7 @@ export function CajaPanel({
           entradas={entradas}
           personas={personas}
           esAdmin={esAdmin}
+          esSuper={esSuper}
           franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
@@ -1438,6 +1445,7 @@ export function CajaPanel({
           entradas={entradas}
           personas={personas}
           esAdmin={esAdmin}
+          esSuper={esSuper}
           franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
@@ -1467,6 +1475,7 @@ export function CajaPanel({
           entradas={entradas}
           personas={personas}
           esAdmin={esAdmin}
+          esSuper={esSuper}
           franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
@@ -1487,6 +1496,8 @@ export function CajaPanel({
           mostrarStockEnCaja={mostrarStockEnCaja}
           exigirArqueo={arqueo.exigir}
           billetesArqueo={arqueo.billetes}
+          franquicias={franquicias}
+          pedidosFranquicia={pedidosFranquicia}
           onSalir={() => setVista("inicio")}
         />
       )}
@@ -1501,7 +1512,7 @@ export function CajaPanel({
       )}
 
       {vista === "franquicias" && (
-        <AdminFranquicias pedidos={pedidosFranquicia} onVolver={() => setVista("inicio")} />
+        <AdminFranquicias pedidos={pedidosFranquicia} locales={franquicias} onVolver={() => setVista("inicio")} />
       )}
 
       {vista === "incidencias" && (
@@ -1855,7 +1866,7 @@ function MenuCaja({
         {puede("listados") && <TarjetaAccion icono={<IconoListado />} titulo="Listados" detalle="Ventas, stock y clientes" onClick={onListados} />}
         {puede("stock") && <TarjetaAccion icono={<IconoStock />} titulo="Stock" detalle={onReposicion ? "Tu stock, sin proveedores" : "Pedidos, entrada e inventario"} onClick={onStock} />}
         {onReposicion && <TarjetaAccion icono={<IconoPedido />} titulo="Pedir mercadería" detalle="Pedido por sección, sin ver proveedores" onClick={onReposicion} />}
-        {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicia" detalle="Precio de reventa y entrega" onClick={onFranquicias} />}
+        {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Franquicias" detalle="Garay 1005 y las nuevas" onClick={onFranquicias} />}
         {puede("clientes") && <TarjetaAccion icono={<IconoCliente />} titulo="Clientes" detalle="Fichas y altas" onClick={onClientes} />}
         {puede("productos") && <TarjetaAccion icono={<IconoProducto />} titulo="Productos" detalle="Cargar y modificar" onClick={onProductos} />}
         {puede("mantenimiento") && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Datos del local y tasas" onClick={onMantenimiento} />}
