@@ -7,14 +7,20 @@ import type { VentaCaja } from "@/lib/caja";
 import { formatoPesos } from "@/lib/format";
 import { etiquetaFormaPago, fechaHoraVenta } from "@/lib/venta-texto";
 
+type DeudaComprobante = {
+  nombre: string;
+  tickets: { numero: string; debe: number }[];
+};
+
 type Props = {
   modo?: "devolucion" | "reimprimir";
   ventas: VentaCaja[];
+  deudas?: DeudaComprobante[];
   onCerrar: () => void;
   onHecho: (mensaje: { ok?: string; error?: string }) => void;
 };
 
-type Paso = "lista" | "detalle" | "devolver" | "stock";
+type Paso = "lista" | "detalle" | "devolver" | "stock" | "deuda";
 
 function cantidadDevuelta(venta: VentaCaja, productoId: string) {
   return (venta.devoluciones ?? []).reduce((suma, d) => {
@@ -33,10 +39,27 @@ function estadoVenta(v: VentaCaja) {
   return parcial ? "devolución parcial" : "devuelta";
 }
 
-export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHecho }: Props) {
+function deudaDelComprobante(venta: VentaCaja, deudas: DeudaComprobante[]) {
+  const numero = String(venta.numero);
+  const cliente = venta.cliente.trim().toLowerCase();
+  for (const deuda of deudas) {
+    const ticket = deuda.tickets.find((t) => t.numero === numero && t.debe > 0);
+    if (!ticket) continue;
+    if (deuda.nombre.trim().toLowerCase() === cliente || /deuda/i.test(venta.formaPago)) {
+      return { nombre: deuda.nombre, debe: ticket.debe };
+    }
+  }
+  if (/deuda/i.test(venta.formaPago)) {
+    return { nombre: venta.cliente, debe: venta.total };
+  }
+  return null;
+}
+
+export function CajaUltimasVentas({ modo = "devolucion", ventas, deudas = [], onCerrar, onHecho }: Props) {
   const [detalleId, setDetalleId] = useState<string | null>(null);
   const [cantidades, setCantidades] = useState<Record<string, number>>({});
   const [paso, setPaso] = useState<Paso>("lista");
+  const [reponer, setReponer] = useState(true);
   const [pending, start] = useTransition();
 
   const lista = useMemo(
@@ -70,6 +93,10 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
   }
 
   function volver() {
+    if (paso === "deuda") {
+      setPaso("stock");
+      return;
+    }
     if (paso === "stock") {
       setPaso("devolver");
       return;
@@ -86,7 +113,18 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
     onCerrar();
   }
 
-  function confirmarDevolucion(reponerStock: boolean) {
+  function seguirTrasStock(reponerStock: boolean) {
+    if (!venta) return;
+    const deuda = deudaDelComprobante(venta, deudas);
+    if (deuda && deuda.debe > 0) {
+      setReponer(reponerStock);
+      setPaso("deuda");
+      return;
+    }
+    confirmarDevolucion(reponerStock, false);
+  }
+
+  function confirmarDevolucion(reponerStock: boolean, cancelarDeuda: boolean) {
     if (!venta) return;
     const items = Object.entries(cantidades)
       .filter(([, n]) => n > 0)
@@ -98,6 +136,7 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
     const data = new FormData();
     data.set("ventaId", venta.id);
     data.set("reponerStock", reponerStock ? "1" : "0");
+    if (cancelarDeuda) data.set("cancelarDeuda", "1");
     data.set("items", JSON.stringify(items));
     start(async () => {
       const r = await devolverVenta(data);
@@ -118,7 +157,9 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
         ? `🧾 Factura ${venta?.numero ?? ""}`
         : paso === "devolver"
           ? "↩️ Elegí qué devolver"
-          : "📦 ¿Reponer stock?";
+          : paso === "deuda"
+            ? "Deuda del comprobante"
+            : "📦 ¿Reponer stock?";
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/50 p-3 pt-8">
@@ -243,6 +284,18 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
                   >
                     🎟️ Reimprimir ticket
                   </a>
+                  {(venta.devoluciones ?? []).map((dev) => (
+                    <a
+                      key={dev.id}
+                      href={`/caja/comprobante/${venta.id}?formato=a4&nota=${dev.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`${caja.boton} flex h-12 items-center justify-center gap-1 sm:col-span-2`}
+                    >
+                      📄 Nota de crédito {formatoPesos(dev.total)}
+                      {dev.fiscal?.cae ? ` · CAE ${dev.fiscal.cae}` : ""}
+                    </a>
+                  ))}
                 </>
               )}
               {modo === "devolucion" && !venta.anulada ? (
@@ -380,7 +433,7 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
                 type="button"
                 disabled={pending}
                 className="min-h-24 rounded-2xl border-2 border-emerald-500 bg-emerald-50 px-4 py-3 text-left"
-                onClick={() => confirmarDevolucion(true)}
+                onClick={() => seguirTrasStock(true)}
               >
                 <span className="block text-2xl">📦</span>
                 <span className="mt-1 block font-display text-lg font-bold text-emerald-900">
@@ -394,7 +447,7 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
                 type="button"
                 disabled={pending}
                 className="min-h-24 rounded-2xl border-2 border-neutral-300 bg-white px-4 py-3 text-left"
-                onClick={() => confirmarDevolucion(false)}
+                onClick={() => seguirTrasStock(false)}
               >
                 <span className="block text-2xl">🧾</span>
                 <span className="mt-1 block font-display text-lg font-bold text-neutral-900">
@@ -406,6 +459,46 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, onCerrar, onHec
               </button>
             </div>
             {pending && <p className="text-sm font-bold text-neutral-600">Guardando devolución…</p>}
+          </div>
+        )}
+
+        {paso === "deuda" && venta && (
+          <div className="mt-6 space-y-4">
+            <p className="text-base font-semibold text-neutral-800">
+              La factura {venta.numero} de {venta.cliente} tiene deuda activa
+              {(() => {
+                const deuda = deudaDelComprobante(venta, deudas);
+                return deuda ? ` por ${formatoPesos(deuda.debe)}` : "";
+              })()}
+              . ¿Cancelamos ese importe de la cuenta con esta devolución?
+            </p>
+            {venta.fiscal?.cae ? (
+              <p className="text-sm text-neutral-600">
+                Este comprobante tiene CAE. Al confirmar se emite la nota de crédito en ARCA y queda para reimprimir.
+              </p>
+            ) : (
+              <p className="text-sm text-neutral-600">
+                La nota de crédito queda adjunta al comprobante para reimprimirla.
+              </p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={pending}
+                className={caja.primario}
+                onClick={() => confirmarDevolucion(reponer, true)}
+              >
+                Sí, descontar la deuda
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                className={caja.boton}
+                onClick={() => confirmarDevolucion(reponer, false)}
+              >
+                No, dejar la deuda
+              </button>
+            </div>
           </div>
         )}
       </section>

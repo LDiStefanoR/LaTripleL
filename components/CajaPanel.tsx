@@ -1285,6 +1285,10 @@ export function CajaPanel({
         <CajaUltimasVentas
           modo={ultimasModo}
           ventas={historial.length > 0 ? historial : ventas}
+          deudas={deudas.map((d) => ({
+            nombre: d.nombre,
+            tickets: d.tickets.map((t) => ({ numero: t.numero, debe: t.debe })),
+          }))}
           onCerrar={() => setUltimasModo(null)}
           onHecho={(r) => {
             setMensaje(r);

@@ -8,7 +8,7 @@ import {
   guardarStockProducto,
   registrarVentaCaja,
 } from "@/lib/caja";
-import { abrirCuentaDeuda, agregarTicket } from "@/lib/cuentas";
+import { abrirCuentaDeuda, agregarTicket, condonarDeudaComprobante } from "@/lib/cuentas";
 import { precioConDescuentoCliente, precioLista } from "@/lib/precios";
 import { leerAjustes } from "@/lib/ajustes";
 import { leerProductos } from "@/lib/productos";
@@ -341,10 +341,22 @@ export async function devolverVenta(form: FormData): Promise<EstadoCaja> {
   });
   if ("error" in resultado) return { error: resultado.error };
   const { notaCreditoDevolucion } = await import("@/lib/arca-caja");
-  const ventaDev = await (await import("@/lib/caja")).buscarVentaCaja(String(form.get("ventaId") ?? ""));
+  const { buscarVentaCaja } = await import("@/lib/caja");
+  const ventaDev = await buscarVentaCaja(String(form.get("ventaId") ?? ""));
   const ultima = ventaDev?.devoluciones?.at(-1);
   if (ventaDev && ultima) {
     await notaCreditoDevolucion(ventaDev.id, ultima.id, String(form.get("documento") ?? ""));
+  }
+  let deudaTxt = "";
+  if (form.get("cancelarDeuda") === "1") {
+    const condonada = await condonarDeudaComprobante({
+      numero: String(resultado.numero),
+      monto: resultado.total,
+      cliente: ventaDev?.cliente,
+    });
+    if (condonada.aplicado > 0) {
+      deudaTxt = ` Se descontaron ${formatoPesos(condonada.aplicado)} de la deuda.`;
+    }
   }
   revalidar();
   const stockTxt = resultado.reponerStock
@@ -352,8 +364,8 @@ export async function devolverVenta(form: FormData): Promise<EstadoCaja> {
     : "sin modificar el stock";
   return {
     ok: resultado.completa
-      ? `Devolución total de la factura ${resultado.numero} ${stockTxt}.`
-      : `Devolución parcial de la factura ${resultado.numero} por ${formatoPesos(resultado.total)} ${stockTxt}.`,
+      ? `Devolución total de la factura ${resultado.numero} ${stockTxt}.${deudaTxt}`
+      : `Devolución parcial de la factura ${resultado.numero} por ${formatoPesos(resultado.total)} ${stockTxt}.${deudaTxt}`,
     numero: resultado.numero,
   };
 }

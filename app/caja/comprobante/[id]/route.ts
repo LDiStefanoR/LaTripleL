@@ -19,9 +19,29 @@ export async function GET(
   if (!venta) return new Response("No encontramos esa venta.", { status: 404 });
 
   const formato = request.nextUrl.searchParams.get("formato");
-  const archivo = formato === "ticket" ? await armarTicket(venta) : await armarFacturaA4(venta);
+  const notaId = request.nextUrl.searchParams.get("nota");
+  const nota = notaId ? venta.devoluciones?.find((d) => d.id === notaId) : undefined;
+  if (notaId && !nota) return new Response("No encontramos esa nota de crédito.", { status: 404 });
+  const documento = nota
+    ? {
+        ...venta,
+        creadoEn: nota.creadoEn,
+        formaPago: "nota-credito",
+        total: nota.total,
+        fiscal: nota.fiscal ?? venta.fiscal,
+        lineas: nota.lineas.map((l) => ({
+          productoId: l.productoId,
+          codigo: l.codigo,
+          nombre: l.nombre,
+          precio: l.precio,
+          cantidad: l.cantidad,
+          descontoStock: false,
+        })),
+      }
+    : venta;
+  const archivo = formato === "ticket" ? await armarTicket(documento) : await armarFacturaA4(documento);
   const estilo = formato === "ticket" ? "ticket" : "a4";
-  const nombre = `factura-${venta.numero}-${estilo}.pdf`;
+  const nombre = `${nota ? "nota-credito" : "factura"}-${venta.numero}-${estilo}.pdf`;
   return new Response(new Uint8Array(archivo), {
     headers: {
       "Content-Type": "application/pdf",

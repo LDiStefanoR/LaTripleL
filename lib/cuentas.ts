@@ -595,6 +595,38 @@ export async function marcarDeudaTotalPagada(clienteId: string, nota = "") {
   return { ok: true as const, monto: total };
 }
 
+export async function condonarDeudaComprobante(datos: {
+  numero: string;
+  monto: number;
+  cliente?: string;
+}) {
+  const monto = Math.round(Number(datos.monto) || 0);
+  if (monto <= 0) return { ok: true as const, aplicado: 0 };
+  const data = await leerBase();
+  const numero = String(datos.numero).trim();
+  const nombre = (datos.cliente ?? "").trim().toLowerCase();
+  const candidatos = data.tickets.filter(
+    (t) => t.numero === numero && t.estado === "vigente" && t.debe > 0,
+  );
+  const ticket =
+    candidatos.find((t) => nombre && (t.clienteNombre ?? "").trim().toLowerCase() === nombre) ??
+    (candidatos.length === 1 ? candidatos[0] : undefined);
+  if (!ticket) return { ok: true as const, aplicado: 0 };
+  const aplicado = aplicarATicket(ticket, monto);
+  if (aplicado <= 0) return { ok: true as const, aplicado: 0 };
+  registrarPago(data, {
+    clienteId: ticket.clienteId,
+    ticketId: ticket.id,
+    monto: aplicado,
+    tipo: ticket.debe <= 0 ? "total" : "parcial",
+    medio: "nota-credito",
+    nota: `Nota de crédito de la factura ${numero}`,
+    comprobante: numero,
+  });
+  await guardarBase(data);
+  return { ok: true as const, aplicado };
+}
+
 export async function registrarPagoParcial(datos: {
   clienteId: string;
   ticketId?: string;

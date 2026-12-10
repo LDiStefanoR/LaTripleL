@@ -61,7 +61,14 @@ export async function armarFacturaA4(venta: VentaCaja) {
   ]);
   const fiscal = venta.fiscal;
   const letra = letraAfip(fiscal?.tipoAfip) || "C";
-  const titulo = fiscal?.cae ? nombreComprobanteAfip(fiscal.tipoAfip) : "TICKET INTERNO";
+  const titulo =
+    venta.formaPago === "nota-credito"
+      ? fiscal?.cae
+        ? nombreComprobanteAfip(fiscal.tipoAfip)
+        : "NOTA DE CREDITO"
+      : fiscal?.cae
+        ? nombreComprobanteAfip(fiscal.tipoAfip)
+        : "TICKET INTERNO";
   const qr =
     fiscal?.cae && fiscal.puntoVenta && fiscal.numeroAfip && fiscal.tipoAfip
       ? await pngQrAfip({
