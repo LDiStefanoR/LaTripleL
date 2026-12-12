@@ -10,6 +10,7 @@ import {
   registrarRetiroCaja,
   type EstadoCaja,
 } from "@/app/acciones/caja";
+import { guardarCostoMargenCaja, guardarMargenGananciaCaja, guardarPrecioPublicoCaja } from "@/app/acciones/deposito";
 import { registrarIncidenciaCaja } from "@/app/acciones/turno";
 import { CajaArqueo, PanelIncidencias } from "@/components/CajaArqueo";
 import { CajaCierre, type ComprobanteCaja, type PagoCierre } from "@/components/CajaCierre";
@@ -21,7 +22,7 @@ import type { EscalaEnvio } from "@/types/ajustes";
 import type { MedioPago } from "@/lib/medios-pago";
 import { diaArgentina, etiquetaFormaPago, fechaCaeTxt, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
 import type { ComprobanteCompra } from "@/lib/deposito";
-import type { RetiroCaja } from "@/lib/retiros-caja";
+import { RUBROS_EXTRACCION, type RetiroCaja } from "@/lib/retiros-caja";
 import type { ArqueoCaja } from "@/lib/arqueo-caja";
 import type { IncidenciaCaja } from "@/lib/incidencias";
 import type { VentaCaja } from "@/lib/caja";
@@ -54,6 +55,7 @@ import { CajaUltimasVentas } from "@/components/CajaUltimasVentas";
 import { AdminAlarma } from "@/components/AdminAlarma";
 import { AdminPedidosPanel } from "@/components/AdminPedidosPanel";
 import { caja } from "@/components/caja-estilo";
+import { esFranquiciada } from "@/lib/roles";
 import {
   CANAL_CAJA_PEDIDO,
   CLAVE_CAJA_PEDIDO,
@@ -69,7 +71,7 @@ import type { PedidoProveedor, Proveedor, RegularizacionStock } from "@/lib/depo
 import type { NovedadAdmin, ResumenCliente, SolicitudCuenta } from "@/types/cuenta";
 import type { Producto } from "@/types/producto";
 import type { Rubro } from "@/types/rubro";
-import { AdminFranquicias, PedidoFranquiciaPanel } from "@/components/CajaFranquicia";
+import { AdminFranquicias, PedidoFranquiciaPanel, PedidosOperador } from "@/components/CajaFranquicia";
 import type { PedidoFranquicia } from "@/lib/pedidos-franquicia";
 import { APP_VERSION } from "@/lib/app-version";
 import { BRAND_NAME, SITE_CATALOG_URL } from "@/lib/brand";
@@ -85,12 +87,14 @@ export type ProductoCaja = {
   costo: number | null;
   margen: number | null;
   proveedorId: string;
+  /** Precio que el operador cobró / asignó a la franquicia. */
+  precioOperador?: number | null;
   mostrarEnCaja: boolean;
   codigosBarra?: string[];
 };
 
 const POR_PAGINA = 12;
-type Vista = "inicio" | "empleado" | "venta" | "cierre" | "listados" | "stock" | "clientes" | "productos" | "mantenimiento" | "deudas" | "pedidos" | "reposicion" | "franquicias" | "incidencias";
+type Vista = "inicio" | "empleado" | "venta" | "cierre" | "listados" | "stock" | "clientes" | "productos" | "mantenimiento" | "deudas" | "pedidos" | "reposicion" | "franquicias" | "incidencias" | "proveedores" | "compras" | "margenes" | "porcentaje" | "precios" | "pedidosFranquicia" | "empleados" | "extracciones";
 type Linea = { id: string; cantidad: number; precio?: number };
 
 const GRILLA_TICKET = "grid grid-cols-[minmax(0,1fr)_6.5rem_5.5rem_5.5rem] items-center gap-1";
@@ -106,6 +110,8 @@ export function CajaPanel({
   ultimaFacturaCae = 0,
   esAdmin,
   esSuper = false,
+  rol = "",
+  margenGanancia = 0,
   proveedores,
   pedidosProveedor,
   regularizaciones,
@@ -154,6 +160,8 @@ export function CajaPanel({
   ultimaFacturaCae?: number;
   esAdmin: boolean;
   esSuper?: boolean;
+  rol?: string;
+  margenGanancia?: number;
   proveedores: Proveedor[];
   pedidosProveedor: PedidoProveedor[];
   regularizaciones: RegularizacionStock[];
@@ -209,13 +217,28 @@ export function CajaPanel({
   const [cartel, setCartel] = useState<ComprobanteCaja | null>(null);
   const [retiroAbierto, setRetiroAbierto] = useState(false);
   const [conceptoRetiro, setConceptoRetiro] = useState("");
+  const [rubroRetiro, setRubroRetiro] = useState("Varios");
   const [montoRetiro, setMontoRetiro] = useState("");
   const [mensaje, setMensaje] = useState<EstadoCaja>(null);
   const [reloj, setReloj] = useState("");
   const empleadoTurno = useMemo(
-    () => personas.find((p) => p.id === cajaUsuarioId && (p.rol === "caja" || p.rol === "admin" || p.rol === "superadmin" || p.rol === "franquiciado")) ?? null,
+    () =>
+      personas.find(
+        (p) =>
+          p.id === cajaUsuarioId &&
+          (p.rol === "caja" ||
+            p.rol === "admin" ||
+            p.rol === "superadmin" ||
+            p.rol === "franquiciado" ||
+            p.rol === "franquiciada" ||
+            p.rol === "operador"),
+      ) ?? null,
     [personas, cajaUsuarioId],
   );
+  const puedeCobrarDeudasAhora =
+    esAdmin ||
+    esFranquiciada(rol) ||
+    (permisos.includes("deudas") && !empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas);
   const [buscarProductos, setBuscarProductos] = useState(false);
   const [turno, setTurno] = useState<"apertura" | "cierre" | null>(null);
   const [ultimasModo, setUltimasModo] = useState<null | "devolucion" | "reimprimir">(null);
@@ -703,12 +726,14 @@ export function CajaPanel({
     const data = new FormData();
     data.set("empleadoId", empleadoTurno?.id ?? cajaUsuarioId);
     data.set("concepto", conceptoRetiro);
+    data.set("rubro", rubroRetiro);
     data.set("monto", montoRetiro);
     start(async () => {
       const r = await registrarRetiroCaja(data);
       setMensaje(r);
       if (r?.ok) {
         setConceptoRetiro("");
+        setRubroRetiro("Varios");
         setMontoRetiro("");
         setRetiroAbierto(false);
         router.refresh();
@@ -850,17 +875,20 @@ export function CajaPanel({
           </>
         )}
         <p className={caja.meta}>
-          Empleado:{" "}
           <span className={caja.metaFuerte}>
-            {empleadoTurno ? nombreVisible(empleadoTurno) : empleado}
+            {esFranquiciada(rol)
+              ? `Franquiciada ${(empleadoTurno ? nombreVisible(empleadoTurno) : empleado).replace(/Leyla/gi, "Leila")}`
+              : `Empleado: ${empleadoTurno ? nombreVisible(empleadoTurno) : empleado}`}
           </span>
         </p>
         <p className={caja.meta}>
           Hoy {formatoPesos(totalDia)} · {ventasOk.length} ventas
         </p>
-        <button type="button" className={caja.botonHeader} onClick={() => setTurno(cajaAbiertaHoy ? "cierre" : "apertura")}>
-          {cajaAbiertaHoy ? "Cerrar caja" : "Abrir caja"}
-        </button>
+        {rol !== "operador" && (
+          <button type="button" className={caja.botonHeader} onClick={() => setTurno(cajaAbiertaHoy ? "cierre" : "apertura")}>
+            {cajaAbiertaHoy ? "Cerrar caja" : "Abrir caja"}
+          </button>
+        )}
         <div className="ml-auto flex gap-2">
           <button type="button" onClick={irMenu} className={caja.botonHeader}>
             Menú
@@ -880,6 +908,7 @@ export function CajaPanel({
         <div className="min-h-0 flex-1 overflow-auto">
         <MenuCaja
           esAdmin={esAdmin}
+          rol={rol}
           permisos={permisos}
           onVenta={() => abrirVenta(false)}
           onListados={() => setVista("listados")}
@@ -887,12 +916,24 @@ export function CajaPanel({
           onClientes={() => setVista("clientes")}
           onProductos={() => setVista("productos")}
           onMantenimiento={() => setVista("mantenimiento")}
-          onReposicion={franquiciaId ? () => setVista("reposicion") : undefined}
-          onFranquicias={esSuper ? () => setVista("franquicias") : undefined}
-          onIncidencias={esAdmin ? () => setVista("incidencias") : undefined}
-          onPedidos={() => setVista("pedidos")}
+          onReposicion={esFranquiciada(rol) || franquiciaId ? () => setVista("reposicion") : undefined}
+          onFranquicias={esSuper || rol === "operador" ? () => setVista("franquicias") : undefined}
+          onIncidencias={esAdmin || esFranquiciada(rol) ? () => setVista("incidencias") : undefined}
+          onPedidos={esFranquiciada(rol) ? undefined : () => setVista("pedidos")}
+          onProveedores={rol === "operador" ? () => setVista("proveedores") : undefined}
+          onCompras={rol === "operador" ? () => setVista("compras") : undefined}
+          onMargenes={rol === "operador" ? () => setVista("margenes") : undefined}
+          onPorcentaje={rol === "operador" ? () => setVista("porcentaje") : undefined}
+          onPrecios={rol === "operador" ? () => setVista("precios") : undefined}
+          onPedidosFranquicia={rol === "operador" ? () => setVista("pedidosFranquicia") : undefined}
+          onEmpleados={esFranquiciada(rol) ? () => setVista("empleados") : undefined}
+          onExtracciones={esFranquiciada(rol) || Boolean(franquiciaId) || rol === "caja" || esAdmin ? () => setVista("extracciones") : undefined}
+          onCierreCaja={rol !== "operador" ? () => setTurno(cajaAbiertaHoy ? "cierre" : "apertura") : undefined}
           onDeudas={
-            esAdmin || !empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas
+            esAdmin ||
+            rol === "operador" ||
+            esFranquiciada(rol) ||
+            (permisos.includes("deudas") && !empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas)
               ? () => {
                   setDeudaAbierta(null);
                   setVista("deudas");
@@ -1006,12 +1047,19 @@ export function CajaPanel({
             </div>
             {retiroAbierto && (
               <div className="shrink-0 border-t border-neutral-200 bg-amber-50 px-4 py-3">
-                <p className="text-sm font-black">Retiro de caja</p>
-                <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_10rem_auto]">
+                <p className="text-sm font-black">Extracción de caja</p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-[10rem_1fr_10rem_auto]">
+                  <select value={rubroRetiro} onChange={(e) => setRubroRetiro(e.target.value)} className={caja.campo}>
+                    {RUBROS_EXTRACCION.map((rubro) => (
+                      <option key={rubro} value={rubro}>
+                        {rubro}
+                      </option>
+                    ))}
+                  </select>
                   <input
                     value={conceptoRetiro}
                     onChange={(e) => setConceptoRetiro(e.target.value)}
-                    placeholder="Concepto, por ejemplo proveedor o vuelto"
+                    placeholder="Detalle, por ejemplo factura o nombre"
                     className={caja.campo}
                   />
                   <input
@@ -1027,13 +1075,13 @@ export function CajaPanel({
                 </div>
                 <ul className="mt-2 max-h-24 space-y-1 overflow-auto text-xs">
                   {retiros.filter((retiro) => diaArgentina(new Date(retiro.creadoEn)) === diaArgentina()).length === 0 && (
-                    <li className="text-neutral-600">Hoy no hay retiros.</li>
+                    <li className="text-neutral-600">Hoy no hay extracciones.</li>
                   )}
                   {retiros
                     .filter((retiro) => diaArgentina(new Date(retiro.creadoEn)) === diaArgentina())
                     .map((retiro) => (
                     <li key={retiro.id}>
-                      {fechaHoraVenta(retiro.creadoEn).hora} · {retiro.concepto} · {formatoPesos(retiro.monto)} · {retiro.empleado}
+                      {fechaHoraVenta(retiro.creadoEn).hora} · {retiro.rubro || "Varios"} · {retiro.concepto} · {formatoPesos(retiro.monto)} · {retiro.empleado}
                     </li>
                   ))}
                 </ul>
@@ -1070,7 +1118,7 @@ export function CajaPanel({
                 className={caja.boton}
                 onClick={() => setRetiroAbierto((abierto) => !abierto)}
               >
-                💵 Retiro
+                Extracción
               </button>
               <button
                 type="button"
@@ -1309,7 +1357,7 @@ export function CajaPanel({
         />
       )}
 
-      {(vista === "cierre" || vista === "listados" || vista === "stock" || vista === "clientes" || vista === "productos" || vista === "mantenimiento" || vista === "deudas" || vista === "pedidos" || vista === "reposicion" || vista === "franquicias" || vista === "incidencias") && (
+      {(vista === "cierre" || vista === "listados" || vista === "stock" || vista === "clientes" || vista === "productos" || vista === "mantenimiento" || vista === "deudas" || vista === "pedidos" || vista === "reposicion" || vista === "franquicias" || vista === "incidencias" || vista === "proveedores" || vista === "compras" || vista === "margenes" || vista === "porcentaje" || vista === "precios" || vista === "pedidosFranquicia" || vista === "empleados" || vista === "extracciones") && (
         <div className="min-h-0 flex-1 overflow-auto">
       {vista === "cierre" && (
         <CajaCierre
@@ -1325,7 +1373,12 @@ export function CajaPanel({
           medios={mediosPago}
           deudas={deudas}
           arca={arca}
-          impedirDeudas={!esAdmin && empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas === true}
+          impedirDeudas={
+            !esAdmin &&
+            !esFranquiciada(rol) &&
+            (empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas === true ||
+              (Boolean(franquiciaId) && !permisos.includes("deudas")))
+          }
           ventas={ventasOk.slice(0, 12).map((v) => ({
             id: v.id,
             numero: v.numero,
@@ -1348,6 +1401,7 @@ export function CajaPanel({
 
       {vista === "listados" && (
         <CajaListados
+          perfil={rol === "operador" ? "operador" : esFranquiciada(rol) || franquiciaId ? "franquicia" : "local"}
           productos={productos}
           ventas={historial}
           deudas={deudas}
@@ -1363,7 +1417,16 @@ export function CajaPanel({
             creadoEn: r.creadoEn,
             empleado: r.empleado,
             concepto: r.concepto,
+            rubro: r.rubro,
             monto: r.monto,
+          }))}
+          pedidosFranquicia={pedidosFranquicia.map((p) => ({
+            creadoEn: p.creadoEn,
+            numero: p.numero,
+            franquicia: p.franquiciadoNombre || p.franquiciaId,
+            estado: p.estado === "armado" ? "En operador" : p.estado === "cotizado" ? "Con precio" : "Entregado",
+            articulos: p.lineas.reduce((s, l) => s + l.cantidad, 0),
+            total: p.lineas.reduce((s, l) => s + (l.precioFranquicia ?? 0) * l.cantidad, 0),
           }))}
           pagos={pagosListado}
           entradas={[
@@ -1413,13 +1476,14 @@ export function CajaPanel({
         <CajaDeposito
           modo="stock"
           productos={productos}
-          proveedores={proveedores}
+          proveedores={esFranquiciada(rol) ? [] : proveedores}
           pedidos={pedidosProveedor}
           regularizaciones={regularizaciones}
           entradas={entradas}
           personas={personas}
           esAdmin={esAdmin}
           esSuper={esSuper}
+          gestionaEmpleados={esFranquiciada(rol)}
           franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
@@ -1435,6 +1499,7 @@ export function CajaPanel({
           envio={envio}
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
+          onPedidoCentral={esFranquiciada(rol) ? () => setVista("reposicion") : undefined}
           onSalir={() => setVista("inicio")}
         />
       )}
@@ -1465,21 +1530,115 @@ export function CajaPanel({
           envio={envio}
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
+          sinPrestamos={esFranquiciada(rol) || Boolean(franquiciaId)}
+          puedeCobrarDeudas={puedeCobrarDeudasAhora}
           onSalir={() => setVista("inicio")}
         />
       )}
 
-      {vista === "mantenimiento" && (
+      {vista === "extracciones" && (
+        <section className="mx-auto max-w-3xl px-4 py-6">
+          <p className={caja.kicker}>Caja</p>
+          <h2 className="font-display text-3xl font-bold">Extracciones</h2>
+          <p className="mt-2 text-sm text-neutral-600">
+            Anotá los gastos del día. Después los ves mes a mes en Listados → Extracciones / gastos.
+          </p>
+          <div className="mt-4 grid gap-2 sm:grid-cols-[10rem_1fr_10rem_auto]">
+            <select value={rubroRetiro} onChange={(e) => setRubroRetiro(e.target.value)} className={caja.campo}>
+              {RUBROS_EXTRACCION.map((rubro) => (
+                <option key={rubro} value={rubro}>
+                  {rubro}
+                </option>
+              ))}
+            </select>
+            <input
+              value={conceptoRetiro}
+              onChange={(e) => setConceptoRetiro(e.target.value)}
+              placeholder="Detalle"
+              className={caja.campo}
+            />
+            <input
+              inputMode="numeric"
+              value={textoMonto(montoRetiro)}
+              onChange={(e) => setMontoRetiro(digitosMonto(e.target.value))}
+              placeholder="$0"
+              className={caja.campo}
+            />
+            <button type="button" disabled={pending} className={caja.primario} onClick={guardarRetiro}>
+              Registrar
+            </button>
+          </div>
+          <ul className="mt-6 space-y-2 text-sm">
+            {retiros.length === 0 && <li className="text-neutral-600">Todavía no hay extracciones.</li>}
+            {retiros.slice(0, 40).map((retiro) => (
+              <li key={retiro.id} className="rounded-2xl border border-neutral-200 bg-white px-3 py-2">
+                <span className="font-bold">{retiro.rubro || "Varios"}</span>
+                {" · "}
+                {retiro.concepto} · {formatoPesos(retiro.monto)}
+                <span className="block text-xs text-neutral-500">
+                  {fechaHoraVenta(retiro.creadoEn).dia} {fechaHoraVenta(retiro.creadoEn).hora} · {retiro.empleado}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className={`${caja.boton} mt-4`} onClick={() => setVista("inicio")}>
+            Volver
+          </button>
+        </section>
+      )}
+
+      {(vista === "proveedores" || vista === "compras") && (
         <CajaDeposito
-          modo="mantenimiento"
+          modo={vista === "compras" ? "stock" : "mantenimiento"}
+          inicioMant={vista === "proveedores" ? "proveedores" : undefined}
+          inicioStock={vista === "compras" ? "pedido" : undefined}
           productos={productos}
           proveedores={proveedores}
           pedidos={pedidosProveedor}
           regularizaciones={regularizaciones}
           entradas={entradas}
           personas={personas}
-          esAdmin={esAdmin}
-          esSuper={esSuper}
+          esAdmin={rol === "operador"}
+          esSuper={false}
+          franquiciaId=""
+          etiqueta={etiqueta}
+          compras={compras}
+          deudas={deudas}
+          fichaProductos={fichaProductos}
+          fichaRubros={fichaRubros}
+          descuentoClienteGenerico={descuentoClienteGenerico}
+          recargoWeb={recargoWeb}
+          tasasCuota={tasasCuota}
+          moraCredito={moraCredito}
+          moraCuenta={moraCuenta}
+          plazoCuenta={plazoCuenta}
+          envio={envio}
+          ajustePorSeccion={ajustePorSeccion}
+          mediosPago={mediosPago}
+          onSalir={() => setVista("inicio")}
+        />
+      )}
+
+      {vista === "margenes" && <PantallaCostos productos={productos} onVolver={() => setVista("inicio")} />}
+      {vista === "porcentaje" && (
+        <PantallaPorcentaje margen={margenGanancia} onVolver={() => setVista("inicio")} />
+      )}
+      {vista === "precios" && (
+        <PantallaPrecios productos={productos} margen={margenGanancia} onVolver={() => setVista("inicio")} />
+      )}
+
+      {vista === "mantenimiento" && (
+        <CajaDeposito
+          modo="mantenimiento"
+          gestionaEmpleados={esFranquiciada(rol) || rol === "operador"}
+          productos={productos}
+          proveedores={proveedores}
+          pedidos={pedidosProveedor}
+          regularizaciones={regularizaciones}
+          entradas={entradas}
+          personas={personas}
+          esAdmin={esAdmin || rol === "operador"}
+          esSuper={esSuper || rol === "operador"}
           franquiciaId={franquiciaId}
           etiqueta={etiqueta}
           compras={compras}
@@ -1502,6 +1661,47 @@ export function CajaPanel({
           billetesArqueo={arqueo.billetes}
           franquicias={franquicias}
           pedidosFranquicia={pedidosFranquicia}
+          onSalir={() => setVista("inicio")}
+        />
+      )}
+
+      {vista === "pedidosFranquicia" && (
+        <PedidosOperador
+          pedidos={pedidosFranquicia}
+          productos={productos}
+          proveedores={proveedores}
+          onVolver={() => setVista("inicio")}
+        />
+      )}
+
+      {vista === "empleados" && (
+        <CajaDeposito
+          modo="mantenimiento"
+          inicioMant="empleados"
+          gestionaEmpleados
+          productos={productos}
+          proveedores={[]}
+          pedidos={pedidosProveedor}
+          regularizaciones={regularizaciones}
+          entradas={entradas}
+          personas={personas}
+          esAdmin={false}
+          esSuper={false}
+          franquiciaId={franquiciaId}
+          etiqueta={etiqueta}
+          compras={compras}
+          deudas={deudas}
+          fichaProductos={fichaProductos}
+          fichaRubros={fichaRubros}
+          descuentoClienteGenerico={descuentoClienteGenerico}
+          recargoWeb={recargoWeb}
+          tasasCuota={tasasCuota}
+          moraCredito={moraCredito}
+          moraCuenta={moraCuenta}
+          plazoCuenta={plazoCuenta}
+          envio={envio}
+          ajustePorSeccion={ajustePorSeccion}
+          mediosPago={mediosPago}
           onSalir={() => setVista("inicio")}
         />
       )}
@@ -1822,6 +2022,7 @@ function BuscarProductoVenta({
 
 function MenuCaja({
   esAdmin,
+  rol = "",
   permisos,
   onVenta,
   onListados,
@@ -1834,8 +2035,18 @@ function MenuCaja({
   onReposicion,
   onFranquicias,
   onIncidencias,
+  onProveedores,
+  onCompras,
+  onMargenes,
+  onPorcentaje,
+  onPrecios,
+  onPedidosFranquicia,
+  onEmpleados,
+  onExtracciones,
+  onCierreCaja,
 }: {
   esAdmin: boolean;
+  rol?: string;
   permisos: PermisoCaja[];
   onVenta: () => void;
   onListados: () => void;
@@ -1844,12 +2055,93 @@ function MenuCaja({
   onProductos: () => void;
   onMantenimiento: () => void;
   onDeudas?: () => void;
-  onPedidos: () => void;
+  onPedidos?: () => void;
   onReposicion?: () => void;
   onFranquicias?: () => void;
   onIncidencias?: () => void;
+  onProveedores?: () => void;
+  onCompras?: () => void;
+  onMargenes?: () => void;
+  onPorcentaje?: () => void;
+  onPrecios?: () => void;
+  onPedidosFranquicia?: () => void;
+  onEmpleados?: () => void;
+  onExtracciones?: () => void;
+  onCierreCaja?: () => void;
 }) {
   const puede = (permiso: PermisoCaja) => permisos.includes(permiso);
+  if (rol === "operador") {
+    return (
+      <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
+        <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Operador central</p>
+          <p className="mt-2 font-display text-4xl font-bold italic leading-none">{BRAND_NAME}</p>
+          <p className="mt-3 text-sm text-white/80">Garay 1005</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {onProveedores && <TarjetaAccion icono={<IconoPedido />} titulo="Proveedores" detalle="Catálogo real de proveedores" onClick={onProveedores} />}
+          {onCompras && <TarjetaAccion icono={<IconoStock />} titulo="Compras" detalle="Pedidos de compra por proveedor" onClick={onCompras} />}
+          {onMargenes && <TarjetaAccion icono={<IconoProducto />} titulo="Márgenes" detalle="Costo y margen de cada artículo" onClick={onMargenes} />}
+          {onPorcentaje && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Porcentaje de ganancia" detalle="Se configura una sola vez" onClick={onPorcentaje} />}
+          {onPrecios && <TarjetaAccion icono={<IconoProducto />} titulo="Precios web" detalle="Precios de venta que ve la tienda" onClick={onPrecios} />}
+          {onListados && (
+            <TarjetaAccion
+              icono={<IconoListado />}
+              titulo="Listados"
+              detalle="Lo vendido a franquicias, costos y márgenes"
+              onClick={onListados}
+            />
+          )}
+          {onMantenimiento && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Local, productos, web, ARCA y más" onClick={onMantenimiento} />}
+          {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Franquiciadas" detalle="Alta, datos y activar o pausar. Sin sus empleados" onClick={onFranquicias} />}
+          {onPedidosFranquicia && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicias" detalle="Llegan sin proveedor. Vos comprás y ponés el costo" onClick={onPedidosFranquicia} />}
+        </div>
+      </div>
+    );
+  }
+  if (esFranquiciada(rol)) {
+    return (
+      <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
+        <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Franquiciada Leila Heredia</p>
+          <p className="mt-2 font-display text-4xl font-bold italic leading-none">{BRAND_NAME}</p>
+          <p className="mt-3 text-sm text-white/80">Primera franquicia · Garay 1005</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
+          {puede("clientes") && <TarjetaAccion icono={<IconoCliente />} titulo="Clientes" detalle="Fichas, altas y compras" onClick={onClientes} />}
+          {puede("deudas") && onDeudas && <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Comprobantes en cuenta y cobros" onClick={onDeudas} />}
+          {puede("stock") && (
+            <TarjetaAccion
+              icono={<IconoStock />}
+              titulo="Stock"
+              detalle="Pedidos al operador, inventario y regularizar"
+              onClick={onStock}
+            />
+          )}
+          {onEmpleados && <TarjetaAccion icono={<IconoCliente />} titulo="Empleados" detalle="Altas, bajas y permiso de cobrar deudas" onClick={onEmpleados} />}
+          {puede("listados") && (
+            <TarjetaAccion
+              icono={<IconoListado />}
+              titulo="Listados"
+              detalle="Tus ventas, pedidos al operador y gastos"
+              onClick={onListados}
+            />
+          )}
+          {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Regularizaciones y borrados de línea" onClick={onIncidencias} />}
+          {onExtracciones && <TarjetaAccion icono={<IconoDeuda />} titulo="Extracciones" detalle="Gastos del día: proveedores, uber, sueldos…" onClick={onExtracciones} />}
+          {onCierreCaja && (
+            <TarjetaAccion
+              icono={<IconoVenta />}
+              titulo="Cierre de caja"
+              detalle="Contar billetes, efectivo esperado y lo que dejás"
+              onClick={onCierreCaja}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
       <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
@@ -1879,5 +2171,128 @@ function MenuCaja({
         {esAdmin && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos" detalle="Web, crédito y saldo" onClick={onPedidos} />}
       </div>
     </div>
+  );
+}
+
+function PantallaCostos({
+  productos,
+  onVolver,
+}: {
+  productos: ProductoCaja[];
+  onVolver: () => void;
+}) {
+  const [aviso, setAviso] = useState("");
+  const [pending, start] = useTransition();
+  const lista = productos.slice(0, 40);
+  return (
+    <section className="mx-auto max-w-5xl px-4 py-6">
+      <h2 className="font-display text-3xl font-bold">Márgenes</h2>
+      <p className="mt-2 text-sm text-neutral-600">El operador central carga el costo y el margen. La franquicia no cambia estos números.</p>
+      {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
+      <ul className="mt-4 space-y-2">
+        {lista.map((p) => (
+          <li key={p.id}>
+            <form
+              className="grid items-end gap-2 rounded-2xl border border-neutral-200 bg-white p-3 sm:grid-cols-[1fr_8rem_8rem_auto]"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData(e.currentTarget);
+                data.set("id", p.id);
+                start(async () => {
+                  const r = await guardarCostoMargenCaja(data);
+                  setAviso(r?.ok || r?.error || "");
+                });
+              }}
+            >
+              <span className="font-bold">{p.codigo} · {nombreVitrina(p.nombre)}</span>
+              <label className="text-xs font-bold">Costo<input name="costo" defaultValue={p.costo ?? ""} className={`${caja.campo} mt-1`} /></label>
+              <label className="text-xs font-bold">Margen %<input name="margen" defaultValue={p.margen ?? ""} className={`${caja.campo} mt-1`} /></label>
+              <button type="submit" disabled={pending} className={caja.boton}>Guardar</button>
+            </form>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>Volver</button>
+    </section>
+  );
+}
+
+function PantallaPorcentaje({ margen, onVolver }: { margen: number; onVolver: () => void }) {
+  const [aviso, setAviso] = useState("");
+  const [pending, start] = useTransition();
+  return (
+    <section className="mx-auto max-w-xl px-4 py-6">
+      <h2 className="font-display text-3xl font-bold">Porcentaje de ganancia</h2>
+      <p className="mt-2 text-sm text-neutral-600">Se configura una sola vez. La franquicia ve este porcentaje sobre el costo y después pone su precio de venta.</p>
+      <form
+        className="mt-4 grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          start(async () => {
+            const r = await guardarMargenGananciaCaja(new FormData(e.currentTarget));
+            setAviso(r?.ok || r?.error || "");
+          });
+        }}
+      >
+        <label className="text-sm font-bold">Porcentaje
+          <input name="margen" defaultValue={margen} className={`${caja.campo} mt-1`} />
+        </label>
+        <button type="submit" disabled={pending} className={caja.primario}>Guardar porcentaje</button>
+      </form>
+      {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
+      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>Volver</button>
+    </section>
+  );
+}
+
+function PantallaPrecios({
+  productos,
+  margen,
+  onVolver,
+}: {
+  productos: ProductoCaja[];
+  margen: number;
+  onVolver: () => void;
+}) {
+  const [aviso, setAviso] = useState("");
+  const [pending, start] = useTransition();
+  return (
+    <section className="mx-auto max-w-5xl px-4 py-6">
+      <h2 className="font-display text-3xl font-bold">Precios web</h2>
+      <p className="mt-2 text-sm text-neutral-600">
+        Estos son los precios de venta que ve la tienda. El porcentaje de referencia es {margen}%.
+        {productos.some((p) => p.costo != null) ? " También ves el costo y el precio sugerido." : " El costo lo carga el operador central."}
+      </p>
+      {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
+      <ul className="mt-4 space-y-2">
+        {productos.slice(0, 40).map((p) => {
+          const sugerido = p.costo == null ? null : Math.round(p.costo * (1 + margen / 100));
+          return (
+            <li key={p.id}>
+              <form
+                className="grid items-end gap-2 rounded-2xl border border-neutral-200 bg-white p-3 sm:grid-cols-[1fr_8rem_8rem_auto]"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  data.set("id", p.id);
+                  start(async () => {
+                    const r = await guardarPrecioPublicoCaja(data);
+                    setAviso(r?.ok || r?.error || "");
+                  });
+                }}
+              >
+                <span>
+                  <span className="font-bold">{p.codigo} · {nombreVitrina(p.nombre)}</span>
+                  <span className="block text-xs text-neutral-500">Precio actual {formatoPesos(p.precio)}{sugerido == null ? "" : ` · referencia ${formatoPesos(sugerido)}`}</span>
+                </span>
+                <label className="text-xs font-bold">Precio web<input name="precio" defaultValue={p.precio} className={`${caja.campo} mt-1`} /></label>
+                <button type="submit" disabled={pending} className={caja.boton}>Publicar</button>
+              </form>
+            </li>
+          );
+        })}
+      </ul>
+      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>Volver</button>
+    </section>
   );
 }

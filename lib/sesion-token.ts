@@ -30,7 +30,7 @@ export async function leerSesionToken(
     const email = String(payload.email ?? "");
     const nombre = String(payload.nombre ?? "");
     const rol = payload.rol as RolUsuario;
-    if (!email || (rol !== "admin" && rol !== "superadmin" && rol !== "cliente" && rol !== "caja" && rol !== "franquiciado")) {
+    if (!email || (rol !== "admin" && rol !== "operador" && rol !== "superadmin" && rol !== "cliente" && rol !== "caja" && rol !== "franquiciado" && rol !== "franquiciada")) {
       return null;
     }
     const franquiciaId = String(payload.franquiciaId ?? "").trim();

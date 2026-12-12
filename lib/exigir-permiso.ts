@@ -8,6 +8,6 @@ export async function exigirPermisoCaja(permiso: PermisoCaja) {
   if (!sesion || !puedeCobrar(sesion.rol)) return null;
   if (sesion.rol === "admin") return sesion;
   const usuario = await buscarUsuarioPorEmail(sesion.email);
-  const lista = permisosCajaDe(sesion.rol, usuario?.permisosCaja);
+  const lista = permisosCajaDe(sesion.rol, usuario?.permisosCaja, usuario?.franquiciaId);
   return lista.includes(permiso) ? sesion : null;
 }

@@ -53,12 +53,14 @@ function normalizarUsuario(
     rol:
       raw.rol === "admin"
         ? "admin"
-        : raw.rol === "superadmin"
+        : raw.rol === "operador"
+          ? "operador"
+          : raw.rol === "superadmin"
           ? "superadmin"
           : raw.rol === "caja"
           ? "caja"
-          : raw.rol === "franquiciado"
-            ? "franquiciado"
+          : raw.rol === "franquiciada" || raw.rol === "franquiciado"
+            ? "franquiciada"
             : "cliente",
     franquiciaId: raw.franquiciaId?.trim() || undefined,
     reglasEmpleado: reglasEmpleadoDe(raw.reglasEmpleado),
@@ -66,7 +68,7 @@ function normalizarUsuario(
     estado: raw.estado ?? "activa",
     perfil: raw.perfil,
     tipoCuenta:
-      raw.rol === "admin" || raw.rol === "superadmin" || raw.rol === "caja" || raw.rol === "franquiciado"
+      raw.rol === "admin" || raw.rol === "operador" || raw.rol === "superadmin" || raw.rol === "caja" || raw.rol === "franquiciada" || raw.rol === "franquiciado"
         ? undefined
         : parseTipoCuenta(raw.tipoCuenta),
     notaInterna: raw.notaInterna?.trim() || "",
@@ -186,7 +188,7 @@ async function reponerEmpleadosDeCaja(usuarios: Usuario[]) {
     if (!email.includes("@") || email === EMAIL_ADMIN || vistos.has(email)) continue;
     vistos.add(email);
     const usuario = usuarios.find((u) => u.email === email);
-    if (usuario?.rol === "admin" || usuario?.rol === "superadmin" || usuario?.rol === "franquiciado" || usuario?.rol === "caja") continue;
+    if (usuario?.rol === "admin" || usuario?.rol === "operador" || usuario?.rol === "superadmin" || usuario?.rol === "franquiciada" || usuario?.rol === "franquiciado" || usuario?.rol === "caja") continue;
     if (usuario) {
       usuario.rol = "caja";
       usuario.tipoCuenta = undefined;
@@ -353,7 +355,10 @@ export async function crearUsuarioAdmin(datos: {
     franquiciaId: datos.franquiciaId,
     creadoEn: new Date().toISOString(),
   };
-  if (datos.rol === "franquiciado") usuario.franquiciaId = usuario.id;
+  if (datos.rol === "franquiciada" || datos.rol === "franquiciado") {
+    usuario.rol = "franquiciada";
+    if (!usuario.franquiciaId) usuario.franquiciaId = usuario.id;
+  }
   usuarios.push(usuario);
   await escribirArchivo(usuarios);
   return { usuario: sinPassword(usuario) };
@@ -392,8 +397,8 @@ export async function cambiarRolUsuario(id: string, rol: RolUsuario) {
   const usuarios = await asegurarSemilla();
   const usuario = usuarios.find((u) => u.id === id);
   if (!usuario) return { error: "No encontramos esa cuenta." as const };
-  if (usuario.email === EMAIL_ADMIN && rol !== "admin") {
-    return { error: "La cuenta principal tiene que seguir siendo administradora." as const };
+  if (usuario.email === EMAIL_ADMIN && rol !== "admin" && rol !== "operador") {
+    return { error: "La cuenta principal tiene que seguir siendo administradora u operador central." as const };
   }
   const admins = usuarios.filter((u) => u.rol === "admin" && u.estado === "activa");
   if (usuario.rol === "admin" && rol !== "admin" && admins.length <= 1) {

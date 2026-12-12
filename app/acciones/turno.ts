@@ -46,6 +46,10 @@ export async function guardarArqueoCaja(form: FormData): Promise<EstadoTurno> {
   } catch {
     return { error: "El conteo no se pudo leer." };
   }
+  const dejaEnCaja = Math.round(Number(String(form.get("dejaEnCaja") ?? "").replace(/\D/g, "")) || 0);
+  const extraccionPosterior = Math.round(
+    Number(String(form.get("extraccionPosterior") ?? "").replace(/\D/g, "")) || 0,
+  );
   const movimiento = await registrarArqueo({
     tipo,
     empleadoId: usuario.id,
@@ -56,19 +60,27 @@ export async function guardarArqueoCaja(form: FormData): Promise<EstadoTurno> {
     })).filter((item) => item.valor > 0),
     ventasContado: Math.round(Number(form.get("ventasContado") ?? 0) || 0),
     ventasEmpleado: Math.round(Number(form.get("ventasEmpleado") ?? 0) || 0),
+    dejaEnCaja: tipo === "cierre" ? dejaEnCaja : undefined,
+    extraccionPosterior: tipo === "cierre" ? extraccionPosterior : undefined,
   });
   revalidar();
+  const extra =
+    tipo === "cierre" && (dejaEnCaja > 0 || extraccionPosterior > 0)
+      ? ` Deja ${dejaEnCaja.toLocaleString("es-AR")}${extraccionPosterior > 0 ? ` · extracción post. ${extraccionPosterior.toLocaleString("es-AR")}` : ""}.`
+      : "";
   return {
     ok:
       tipo === "apertura"
         ? `Caja abierta con ${movimiento.total.toLocaleString("es-AR")}.`
-        : `Caja cerrada. Contado ${movimiento.total.toLocaleString("es-AR")}. Diferencia ${movimiento.diferencia.toLocaleString("es-AR")}.`,
+        : `Caja cerrada. Contado ${movimiento.total.toLocaleString("es-AR")}. Diferencia ${movimiento.diferencia.toLocaleString("es-AR")}.${extra}`,
   };
 }
 
 export async function guardarConfigArqueoCaja(form: FormData): Promise<EstadoTurno> {
   const sesion = await getSesion();
-  if (sesion?.rol !== "admin") return { error: "Solo administración configura la caja." };
+  if (sesion?.rol !== "admin" && sesion?.rol !== "operador") {
+    return { error: "Solo el operador central configura la caja." };
+  }
   const billetes = String(form.get("billetes") ?? "")
     .split(/[^\d]+/)
     .map((n) => Number(n))

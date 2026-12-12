@@ -65,7 +65,7 @@ async function empleadoDeTurno(form: FormData) {
   }
   const usuarios = await listarUsuarios();
   const id = String(form.get("empleadoId") ?? "").trim();
-  const operativo = (rol: string) => rol === "caja" || rol === "admin" || rol === "superadmin" || rol === "franquiciado";
+  const operativo = (rol: string) => rol === "caja" || rol === "admin" || rol === "operador" || rol === "superadmin" || rol === "franquiciado" || rol === "franquiciada";
   const porId = usuarios.find((u) => u.id === id && operativo(u.rol));
   const porSesion = usuarios.find(
     (u) => normalizarEmail(u.email) === normalizarEmail(sesion.email) && operativo(u.rol),
@@ -393,9 +393,12 @@ export async function registrarRetiroCaja(form: FormData): Promise<EstadoCaja> {
     empleado: turno.empleado,
     empleadoEmail: turno.empleadoEmail,
     concepto: String(form.get("concepto") ?? ""),
+    rubro: String(form.get("rubro") ?? ""),
     monto: Number(String(form.get("monto") ?? "").replace(/\D/g, "")),
   });
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
-  return { ok: `Retiro de ${formatoPesos(resultado.retiro.monto)} · ${resultado.retiro.concepto}.` };
+  return {
+    ok: `Extracción de ${formatoPesos(resultado.retiro.monto)} · ${resultado.retiro.rubro || "Varios"} · ${resultado.retiro.concepto}.`,
+  };
 }

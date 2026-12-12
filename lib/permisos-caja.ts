@@ -33,11 +33,27 @@ export function esPermisoCaja(valor: unknown): valor is PermisoCaja {
   return PERMISOS_CAJA.includes(valor as PermisoCaja);
 }
 
-export function permisosCajaDe(rol: string, guardados?: readonly string[] | null): PermisoCaja[] {
+export function permisosCajaDe(
+  rol: string,
+  guardados?: readonly string[] | null,
+  franquiciaId?: string,
+): PermisoCaja[] {
   if (rol === "admin" || rol === "superadmin") return [...PERMISOS_CAJA];
-  if (rol === "franquiciado") return ["venta", "listados", "stock", "productos", "mantenimiento"];
-  if (!guardados) return [...BASE_CAJA];
-  return PERMISOS_CAJA.filter((permiso) => guardados.includes(permiso));
+  if (rol === "operador") return ["listados", "stock", "productos", "mantenimiento"];
+  // Franquiciada: opera el local (caja, clientes, deudas, stock y listados).
+  if (rol === "franquiciada" || rol === "franquiciado") {
+    return ["venta", "listados", "stock", "clientes", "deudas"];
+  }
+  const lista = !guardados
+    ? [...BASE_CAJA]
+    : PERMISOS_CAJA.filter((permiso) => guardados.includes(permiso));
+  // Empleados de una franquicia operan el local: caja, clientes y deudas.
+  // El cobro real de deudas se puede cortar con la regla "impedirCobrarDeudas".
+  if (franquiciaId) {
+    const minimos: PermisoCaja[] = ["venta", "listados", "stock", "clientes", "deudas"];
+    return PERMISOS_CAJA.filter((permiso) => minimos.includes(permiso) || lista.includes(permiso));
+  }
+  return lista;
 }
 
 export function leerPermisosForm(form: FormData): PermisoCaja[] {

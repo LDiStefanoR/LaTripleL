@@ -64,7 +64,8 @@ export type EstadoAdmin = { error?: string; ok?: string } | null;
 
 async function exigirAdmin() {
   const sesion = await getSesion();
-  return sesion?.rol === "admin" ? sesion : null;
+  if (sesion?.rol === "admin" || sesion?.rol === "operador") return sesion;
+  return null;
 }
 
 async function exigirCaja() {

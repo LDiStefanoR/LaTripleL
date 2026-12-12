@@ -20,8 +20,8 @@ export async function leerResumenArcaCaja() {
 
 export async function guardarArcaCaja(form: FormData): Promise<EstadoArca> {
   const sesion = await exigirPermisoCaja("mantenimiento");
-  if (!sesion || sesion.rol !== "admin") {
-    return { error: "Solo administración puede cambiar ARCA." };
+  if (!sesion || (sesion.rol !== "admin" && sesion.rol !== "operador")) {
+    return { error: "Solo el operador central puede cambiar ARCA." };
   }
   const datos: Partial<ArcaConfig> = {
     emisionActiva: String(form.get("emisionActiva") ?? "") === "1",

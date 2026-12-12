@@ -20,6 +20,8 @@ export type TipoListado =
   | "valor-stock"
   | "compras-proveedor"
   | "salidas-caja"
+  | "pedidos-operador"
+  | "ventas-franquicia"
   | "comprobantes-arca"
   | "tickets-sin-cae"
   | "notas-credito";
@@ -76,7 +78,17 @@ export type RetiroListado = {
   creadoEn: string;
   empleado: string;
   concepto: string;
+  rubro?: string;
   monto: number;
+};
+
+export type PedidoFranquiciaListado = {
+  creadoEn: string;
+  numero: number;
+  franquicia: string;
+  estado: string;
+  articulos: number;
+  total: number;
 };
 
 export type PagoListado = {
@@ -118,7 +130,9 @@ const TITULOS: Record<TipoListado, string> = {
   ganancia: "Ganancia de mercadería",
   "valor-stock": "Costo de mercadería en stock",
   "compras-proveedor": "Comprobantes de recepción",
-  "salidas-caja": "Salidas de efectivo",
+  "salidas-caja": "Extracciones / gastos de caja",
+  "pedidos-operador": "Pedidos al operador central",
+  "ventas-franquicia": "Ventas a franquicias",
   "comprobantes-arca": "Comprobantes con CAE",
   "tickets-sin-cae": "Tickets sin CAE",
   "notas-credito": "Notas de crédito / devoluciones",
@@ -215,6 +229,7 @@ export function armarListado(
     comprobantes?: ComprobanteListado[];
     retiros?: RetiroListado[];
     pagos?: PagoListado[];
+    pedidosFranquicia?: PedidoFranquiciaListado[];
   },
   filtro: FiltroListado = {},
 ): TablaListado {
@@ -276,18 +291,43 @@ export function armarListado(
   }
   if (tipo === "salidas-caja") {
     const lista = (datos.retiros ?? [])
-      .filter((r) => enRango(r.creadoEn, filtro) && coincide(q, [r.concepto, r.empleado]))
+      .filter((r) => enRango(r.creadoEn, filtro) && coincide(q, [r.concepto, r.empleado, r.rubro ?? ""]))
       .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
     const filas = lista.map((r) => {
       const cuando = fechaHoraVenta(r.creadoEn);
-      return [cuando.dia, cuando.hora, r.empleado, r.concepto, formatoPesos(r.monto)];
+      return [cuando.dia, cuando.hora, r.empleado, r.rubro || "Varios", r.concepto, formatoPesos(r.monto)];
     });
     if (filas.length > 0) {
-      filas.push(["", "", "Total", "", formatoPesos(lista.reduce((suma, r) => suma + r.monto, 0))]);
+      filas.push(["", "", "", "Total", "", formatoPesos(lista.reduce((suma, r) => suma + r.monto, 0))]);
     }
     return {
       titulo: TITULOS[tipo],
-      columnas: ["Día", "Hora", "Empleado", "Concepto", "Importe"],
+      columnas: ["Día", "Hora", "Empleado", "Rubro", "Detalle", "Importe"],
+      filas,
+    };
+  }
+
+  if (tipo === "pedidos-operador" || tipo === "ventas-franquicia") {
+    const lista = (datos.pedidosFranquicia ?? [])
+      .filter((p) => enRango(p.creadoEn, filtro) && coincide(q, [String(p.numero), p.franquicia, p.estado]))
+      .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
+    const filas = lista.map((p) => {
+      const cuando = fechaHoraVenta(p.creadoEn);
+      return [
+        String(p.numero),
+        cuando.dia,
+        p.franquicia,
+        p.estado,
+        String(p.articulos),
+        formatoPesos(p.total),
+      ];
+    });
+    if (filas.length > 0) {
+      filas.push(["", "", "", "Total", "", formatoPesos(lista.reduce((suma, p) => suma + p.total, 0))]);
+    }
+    return {
+      titulo: TITULOS[tipo],
+      columnas: ["Pedido", "Día", tipo === "ventas-franquicia" ? "Franquicia" : "Destino", "Estado", "Artículos", "Importe"],
       filas,
     };
   }

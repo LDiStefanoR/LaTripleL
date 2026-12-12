@@ -20,12 +20,12 @@ import { precioLista } from "@/lib/precios";
 import { leerMediosPago } from "@/lib/medios-pago";
 import { leerArqueo } from "@/lib/arqueo-caja";
 import { leerIncidencias } from "@/lib/incidencias";
-import { leerFranquicias } from "@/lib/franquicias";
+import { ID_FRANQUICIA_CASA, leerFranquicias } from "@/lib/franquicias";
 import { leerPedidosFranquicia } from "@/lib/pedidos-franquicia";
 import { leerStockFranquicias } from "@/lib/stock-franquicia";
 import { leerProductos } from "@/lib/productos";
 import { permisosCajaDe } from "@/lib/permisos-caja";
-import { puedeCobrar } from "@/lib/roles";
+import { esFranquiciada, puedeCobrar } from "@/lib/roles";
 import { leerRubros } from "@/lib/rubros";
 import { getSesion } from "@/lib/sesion";
 import { listarUsuarios, normalizarEmail, sinPassword } from "@/lib/usuarios";
@@ -74,32 +74,46 @@ export default async function CajaPage({
   ]);
 
   const operador = usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email));
-  const central = sesion.rol === "admin" || sesion.rol === "superadmin";
+  const central = sesion.rol === "admin" || sesion.rol === "operador" || sesion.rol === "superadmin";
   const franquiciaId = central
     ? ""
-    : sesion.rol === "franquiciado"
+    : esFranquiciada(sesion.rol)
       ? operador?.franquiciaId || operador?.id || ""
       : operador?.franquiciaId || "";
-  const stockLocal = franquiciaId ? stockFranquicias[franquiciaId] ?? {} : null;
-  const ventasVisibles = franquiciaId
+  const aislada = Boolean(franquiciaId) && franquiciaId !== ID_FRANQUICIA_CASA;
+  const stockLocal = aislada ? stockFranquicias[franquiciaId] ?? {} : null;
+  const ventasVisibles = aislada
     ? ventas.filter((v) => v.franquiciaId === franquiciaId)
     : central
       ? ventas
       : ventas.filter((v) => !v.franquiciaId);
-  const historialVisible = franquiciaId
+  const historialVisible = aislada
     ? historial.filter((v) => v.franquiciaId === franquiciaId)
     : central
       ? historial
       : historial.filter((v) => !v.franquiciaId);
 
   const locales = central ? await leerFranquicias() : [];
+  const pedidosDeLocal = franquiciaId
+    ? pedidosFranquicia.filter((p) => p.franquiciaId === franquiciaId)
+    : pedidosFranquicia;
+  const precioOperadorPorProducto = new Map<string, number>();
+  for (const pedido of [...pedidosDeLocal].sort((a, b) => a.creadoEn.localeCompare(b.creadoEn))) {
+    for (const linea of pedido.lineas) {
+      if (typeof linea.precioFranquicia === "number" && linea.precioFranquicia > 0) {
+        precioOperadorPorProducto.set(linea.productoId, linea.precioFranquicia);
+      }
+    }
+  }
 
   return (
     <CajaPanel
       empleado={sesion.nombre}
       cajaUsuarioId={usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email))?.id ?? ""}
       esAdmin={sesion.rol === "admin"}
-      esSuper={central}
+      esSuper={sesion.rol === "admin" || sesion.rol === "superadmin"}
+      rol={sesion.rol}
+      margenGanancia={ajustes.margenGanancia}
       ultimaFactura={ultimoNumeroSinCae(historial)}
       ultimaFacturaCae={ultimoNumeroConCae(historial)}
       ventas={ventasVisibles}
@@ -113,14 +127,15 @@ export default async function CajaPage({
         precio: precioLista(p, ajustes),
         stock: stockLocal ? (stockLocal[p.id] ?? 0) : typeof p.stock === "number" ? p.stock : null,
         stockMinimo: typeof p.stockMinimo === "number" ? p.stockMinimo : null,
-        costo: typeof p.costo === "number" ? p.costo : null,
-        margen: typeof p.margen === "number" ? p.margen : null,
-        proveedorId: p.proveedorId ?? "",
+        costo: esFranquiciada(sesion.rol) ? null : typeof p.costo === "number" ? p.costo : null,
+        margen: esFranquiciada(sesion.rol) ? null : typeof p.margen === "number" ? p.margen : null,
+        proveedorId: esFranquiciada(sesion.rol) ? "" : p.proveedorId ?? "",
+        precioOperador: esFranquiciada(sesion.rol) ? precioOperadorPorProducto.get(p.id) ?? null : null,
         mostrarEnCaja: p.mostrarEnCaja !== false,
         codigosBarra: p.codigosBarra ?? [],
       }))}
-      proveedores={proveedores}
-      pedidosProveedor={pedidosProveedor}
+      proveedores={esFranquiciada(sesion.rol) ? [] : proveedores}
+      pedidosProveedor={esFranquiciada(sesion.rol) ? [] : pedidosProveedor}
       regularizaciones={regularizaciones}
       entradas={entradas}
       personas={usuarios.map((u) => {
@@ -233,6 +248,7 @@ export default async function CajaPage({
             interes: tickets.reduce((suma, t) => suma + interesDeTicket(t, undefined, politica).interes, 0),
             semanas: tickets.reduce((max, t) => Math.max(max, interesDeTicket(t, undefined, politica).semanas), 0),
             tickets: tickets.map((t) => ({
+              id: t.id,
               numero: t.numero ?? "",
               fecha: t.fecha,
               descripcion: t.descripcion,
@@ -249,7 +265,11 @@ export default async function CajaPage({
       moraCredito={ajustes.moraCredito}
       moraCuenta={ajustes.moraCuenta}
       plazoCuenta={ajustes.plazoCuenta}
-      permisos={permisosCajaDe(sesion.rol, usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email))?.permisosCaja)}
+      permisos={permisosCajaDe(
+        sesion.rol,
+        usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email))?.permisosCaja,
+        franquiciaId || undefined,
+      )}
       ajustePorSeccion={ajustes.ajustePorSeccion}
       mediosPago={mediosPago}
       fichas={fichas.resumenes}

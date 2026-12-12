@@ -48,7 +48,15 @@ async function exigirAdmin() {
 }
 
 async function exigirDeudas() {
-  return exigirPermisoCaja("deudas");
+  const sesion = await exigirPermisoCaja("deudas");
+  if (!sesion) return null;
+  if (sesion.rol === "admin" || sesion.rol === "franquiciada" || sesion.rol === "franquiciado" || sesion.rol === "operador" || sesion.rol === "superadmin") {
+    return sesion;
+  }
+  const { buscarUsuarioPorEmail } = await import("@/lib/usuarios");
+  const usuario = await buscarUsuarioPorEmail(sesion.email);
+  if (usuario?.reglasEmpleado?.impedirCobrarDeudas) return null;
+  return sesion;
 }
 
 async function adjuntoDesdeForm(form: FormData, campo = "adjunto") {

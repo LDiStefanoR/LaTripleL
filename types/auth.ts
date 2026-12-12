@@ -1,4 +1,4 @@
-export type RolUsuario = "admin" | "superadmin" | "cliente" | "caja" | "franquiciado";
+export type RolUsuario = "admin" | "operador" | "superadmin" | "cliente" | "caja" | "franquiciado" | "franquiciada";
 
 export type EstadoCuenta = "pendiente" | "activa" | "rechazada";
 
@@ -52,7 +52,7 @@ export type Usuario = SesionPublica & {
   notaInterna?: string;
   /** Partes del menú de caja. Si no está, un empleado ve todo menos Deudas. */
   permisosCaja?: string[];
-  /** Si es franquiciado, es su propio id. Si es su empleado, el id del franquiciado. */
+  /** Si es franquiciada, el local que maneja. Si es su empleado, el id de esa franquicia. */
   franquiciaId?: string;
   reglasEmpleado?: ReglasEmpleado;
   creadoEn: string;

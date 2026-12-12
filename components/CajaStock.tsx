@@ -24,6 +24,7 @@ export function MenuStock({
   onInventario,
   onSalir,
   ocultarProveedor = false,
+  onPedidoCentral,
 }: {
   onPedido: () => void;
   onEntrada: () => void;
@@ -31,16 +32,28 @@ export function MenuStock({
   onInventario: () => void;
   onSalir: () => void;
   ocultarProveedor?: boolean;
+  /** Franquicia: pedir mercadería al operador (ve precios que él asigna). */
+  onPedidoCentral?: () => void;
 }) {
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
       <p className={caja.kicker}>Depósito</p>
       <h2 className={caja.titulo}>Stock</h2>
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
+        {onPedidoCentral && (
+          <TarjetaAccion
+            icono={<IconoPedido />}
+            titulo="Pedidos al operador"
+            detalle="Pedís mercadería al operador central y ves los precios que él te asigna"
+            onClick={onPedidoCentral}
+          />
+        )}
         {!ocultarProveedor && (
           <TarjetaAccion icono={<IconoPedido />} titulo="Pedido al proveedor" detalle="Armar y exportar el pedido" onClick={onPedido} />
         )}
-        <TarjetaAccion icono={<IconoEntrada />} titulo="Entrada de stock" detalle="Sumar mercadería y actualizar el costo" onClick={onEntrada} />
+        {!ocultarProveedor && (
+          <TarjetaAccion icono={<IconoEntrada />} titulo="Entrada de stock" detalle="Sumar mercadería y actualizar el costo" onClick={onEntrada} />
+        )}
         <TarjetaAccion icono={<IconoRegularizar />} titulo="Regularizar stock" detalle="Corregir o descontar lo contado" onClick={onRegularizar} />
         <TarjetaAccion icono={<IconoInventario />} titulo="Inventario" detalle="Ver, filtrar y editar productos" onClick={onInventario} />
       </div>
@@ -1143,6 +1156,7 @@ export function InventarioProductos({
   aviso,
   onVolver,
   onGuardar,
+  soloCantidad = false,
 }: {
   productos: ProductoCaja[];
   proveedores: Proveedor[];
@@ -1152,6 +1166,7 @@ export function InventarioProductos({
   aviso: ReactNode;
   onVolver: () => void;
   onGuardar: (data: FormData) => void;
+  soloCantidad?: boolean;
 }) {
   const [q, setQ] = useState("");
   const [seccion, setSeccion] = useState("todas");
@@ -1224,7 +1239,7 @@ export function InventarioProductos({
                 <th className="px-2 py-2">Producto</th>
                 <th className="px-2 py-2 text-right">Stock</th>
                 <th className="px-2 py-2 text-right">Mínimo</th>
-                <th className="px-2 py-2 text-right">Costo</th>
+                {!soloCantidad && <th className="px-2 py-2 text-right">Costo</th>}
                 <th className="px-2 py-2 text-right">Precio</th>
               </tr>
             </thead>
@@ -1239,7 +1254,7 @@ export function InventarioProductos({
                   <td className="px-2 py-2">{nombreVitrina(p.nombre)}</td>
                   <td className="px-2 py-2 text-right">{p.stock == null ? "—" : p.stock}</td>
                   <td className="px-2 py-2 text-right">{p.stockMinimo == null ? "—" : p.stockMinimo}</td>
-                  <td className="px-2 py-2 text-right">{p.costo == null ? "—" : formatoPesos(p.costo)}</td>
+                  {!soloCantidad && <td className="px-2 py-2 text-right">{p.costo == null ? "—" : formatoPesos(p.costo)}</td>}
                   <td className="px-2 py-2 text-right font-bold">{formatoPesos(p.precio)}</td>
                 </tr>
               ))}
@@ -1248,7 +1263,7 @@ export function InventarioProductos({
           {lista.length === 0 && <p className="px-3 py-6 text-sm font-semibold text-neutral-500">No hay productos con ese filtro.</p>}
         </div>
         {producto ? (
-          <EditorInventario key={producto.id} producto={producto} proveedores={proveedores} pending={pending} onGuardar={onGuardar} />
+          <EditorInventario key={producto.id} producto={producto} proveedores={proveedores} pending={pending} onGuardar={onGuardar} soloCantidad={soloCantidad} />
         ) : (
           <p className={`${caja.panel} p-4 text-sm text-neutral-600`}>Elegí un producto para editarlo.</p>
         )}
@@ -1262,11 +1277,13 @@ function EditorInventario({
   proveedores,
   pending,
   onGuardar,
+  soloCantidad = false,
 }: {
   producto: ProductoCaja;
   proveedores: Proveedor[];
   pending: boolean;
   onGuardar: (data: FormData) => void;
+  soloCantidad?: boolean;
 }) {
   const [stock, setStock] = useState(producto.stock == null ? "" : String(producto.stock));
   const [stockMinimo, setStockMinimo] = useState(producto.stockMinimo == null ? "" : String(producto.stockMinimo));
@@ -1285,10 +1302,12 @@ function EditorInventario({
         data.set("productoId", producto.id);
         data.set("stock", stock);
         data.set("stockMinimo", stockMinimo);
-        data.set("costo", costo);
-        data.set("margen", margen);
-        data.set("precio", precio);
-        data.set("proveedorId", proveedorId);
+        if (!soloCantidad) {
+          data.set("costo", costo);
+          data.set("margen", margen);
+          data.set("precio", precio);
+          data.set("proveedorId", proveedorId);
+        }
         onGuardar(data);
       }}
     >
@@ -1303,6 +1322,8 @@ function EditorInventario({
         Stock mínimo
         <input value={stockMinimo} onChange={(e) => setStockMinimo(e.target.value)} placeholder="Sin mínimo" className={`${caja.campo} mt-1`} />
       </label>
+      {!soloCantidad && (
+        <>
       <label className="text-sm font-bold">
         Costo
         <input value={textoMonto(costo)} onChange={(e) => {
@@ -1337,6 +1358,8 @@ function EditorInventario({
           ))}
         </select>
       </label>
+        </>
+      )}
       <button type="submit" disabled={pending} className={caja.primario}>
         {pending ? "Guardando…" : "Guardar"}
       </button>

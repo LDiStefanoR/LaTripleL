@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { actualizarFranquicia, guardarFranquicia, guardarRecepcionFranquicia, leerFranquicias } from "@/lib/franquicias";
 import { cotizarPedidoFranquicia, crearPedidoFranquicia, leerPedidosFranquicia } from "@/lib/pedidos-franquicia";
-import { esSuperAdmin } from "@/lib/roles";
+import { esFranquiciada, esSuperAdmin, puedeAdministrarFranquicias } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
 import { crearUsuarioAdmin, listarUsuarios } from "@/lib/usuarios";
 import { leerRubros } from "@/lib/rubros";
@@ -17,7 +17,7 @@ async function franquiciaDeSesion() {
   if (esSuperAdmin(sesion.rol)) return { sesion, franquiciaId: "" };
   const usuario = (await listarUsuarios()).find((u) => u.email === sesion.email);
   if (!usuario) return null;
-  const franquiciaId = usuario.rol === "franquiciado" ? usuario.franquiciaId || usuario.id : usuario.franquiciaId || "";
+  const franquiciaId = esFranquiciada(usuario.rol) ? usuario.franquiciaId || usuario.id : usuario.franquiciaId || "";
   if (!franquiciaId) return null;
   return { sesion, franquiciaId };
 }
@@ -47,12 +47,14 @@ export async function pedirMercaderiaFranquicia(form: FormData): Promise<EstadoF
   });
   if ("error" in resultado) return { error: resultado.error };
   revalidatePath("/caja");
-  return { ok: `Pedido ${resultado.numero} enviado al superadministrador. No incluye proveedores.` };
+  return { ok: `Pedido ${resultado.numero} enviado al operador central. No incluye proveedores.` };
 }
 
 export async function cotizarFranquicia(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador pone el precio a la franquicia." };
+  if (!puedeAdministrarFranquicias(sesion?.rol)) {
+    return { error: "Solo el operador central pone el precio de costo a la franquicia." };
+  }
   let precios: { productoId?: string; precio?: number }[] = [];
   try {
     precios = JSON.parse(String(form.get("precios") ?? "[]"));
@@ -76,7 +78,7 @@ export async function cotizarFranquicia(form: FormData): Promise<EstadoFranquici
 
 export async function crearFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador carga franquicias." };
+  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central carga franquiciadas." };
   const nombre = String(form.get("nombre") ?? "").trim();
   const titular = String(form.get("titular") ?? "").trim();
   const direccion = String(form.get("direccion") ?? "").trim();
@@ -92,7 +94,7 @@ export async function crearFranquiciaCaja(form: FormData): Promise<EstadoFranqui
     email,
     nombre: titular,
     password: pin,
-    rol: "franquiciado",
+    rol: "franquiciada",
   });
   if ("error" in creado) return { error: creado.error };
   await guardarFranquicia({
@@ -105,12 +107,12 @@ export async function crearFranquiciaCaja(form: FormData): Promise<EstadoFranqui
     creadoEn: new Date().toISOString(),
   });
   revalidatePath("/caja");
-  return { ok: `${nombre} quedó cargada. ${titular} entra con su clave y los pedidos llegan al superadministrador.` };
+  return { ok: `${nombre} quedó cargada. ${titular} entra con su clave. Sus empleados los carga ella; los pedidos llegan al operador central.` };
 }
 
 export async function actualizarFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador modifica franquicias." };
+  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central modifica franquiciadas." };
   const resultado = await actualizarFranquicia(String(form.get("id") ?? ""), {
     nombre: String(form.get("nombre") ?? ""),
     direccion: String(form.get("direccion") ?? ""),
@@ -124,7 +126,7 @@ export async function actualizarFranquiciaCaja(form: FormData): Promise<EstadoFr
 
 export async function guardarRecepcionFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (!esSuperAdmin(sesion?.rol)) return { error: "Solo el superadministrador decide qué franquicia recibe pedidos." };
+  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central activa o pausa una franquiciada." };
   const resultado = await guardarRecepcionFranquicia(String(form.get("id") ?? ""), form.get("recibe") === "1");
   if ("error" in resultado) return { error: resultado.error };
   revalidatePath("/caja");
@@ -139,7 +141,7 @@ export async function listarParaCaja() {
   const sesion = await getSesion();
   if (!sesion) return [];
   const pedidos = await leerPedidosFranquicia();
-  if (esSuperAdmin(sesion.rol)) return pedidos;
+  if (puedeAdministrarFranquicias(sesion.rol) || esSuperAdmin(sesion.rol)) return pedidos;
   const quien = await franquiciaDeSesion();
   if (!quien?.franquiciaId) return [];
   return pedidos.filter((p) => p.franquiciaId === quien.franquiciaId);

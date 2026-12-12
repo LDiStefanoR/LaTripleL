@@ -18,7 +18,7 @@ import {
 import type { MovimientoStock } from "@/lib/estadisticas";
 import { diaArgentina } from "@/lib/venta-texto";
 
-const GRUPOS: { titulo: string; tipos: { id: TipoListado; texto: string }[] }[] = [
+const GRUPOS_BASE: { titulo: string; tipos: { id: TipoListado; texto: string }[] }[] = [
   {
     titulo: "Productos",
     tipos: [
@@ -46,7 +46,7 @@ const GRUPOS: { titulo: string; tipos: { id: TipoListado; texto: string }[] }[] 
     tipos: [
       { id: "valor-stock", texto: "Costo de mercadería" },
       { id: "compras-proveedor", texto: "Recepciones" },
-      { id: "salidas-caja", texto: "Salidas de caja" },
+      { id: "salidas-caja", texto: "Extracciones / gastos" },
     ],
   },
   {
@@ -80,10 +80,68 @@ const CON_FECHAS = new Set<TipoListado>([
   "mejores-clientes",
   "compras-proveedor",
   "salidas-caja",
+  "pedidos-operador",
+  "ventas-franquicia",
   "comprobantes-arca",
   "tickets-sin-cae",
   "notas-credito",
 ]);
+
+function gruposPara(perfil: "local" | "franquicia" | "operador") {
+  if (perfil === "franquicia") {
+    return [
+      {
+        titulo: "Ventas del local",
+        tipos: [
+          { id: "caja-dia" as const, texto: "Caja del día" },
+          { id: "ventas" as const, texto: "Ventas" },
+          { id: "cobros-deuda" as const, texto: "Cobros de deudas" },
+          { id: "deudas-nuevas" as const, texto: "Deudas nuevas" },
+          { id: "ventas-empleado" as const, texto: "Por empleado" },
+        ],
+      },
+      {
+        titulo: "Stock y pedidos",
+        tipos: [
+          { id: "stock-actual" as const, texto: "Inventario" },
+          { id: "sin-stock" as const, texto: "Sin stock" },
+          { id: "pedidos-operador" as const, texto: "Pedidos al operador" },
+          { id: "salidas-caja" as const, texto: "Extracciones / gastos" },
+        ],
+      },
+      {
+        titulo: "Clientes",
+        tipos: [
+          { id: "mejores-clientes" as const, texto: "Mejores clientes" },
+          { id: "mas-deudas" as const, texto: "Más deudas" },
+          { id: "morosidad" as const, texto: "Alta morosidad" },
+        ],
+      },
+    ];
+  }
+  if (perfil === "operador") {
+    return [
+      {
+        titulo: "Franquicias",
+        tipos: [
+          { id: "ventas-franquicia" as const, texto: "Lo vendido a franquicias" },
+          { id: "pedidos-operador" as const, texto: "Pedidos recibidos" },
+        ],
+      },
+      {
+        titulo: "Proveedores y márgenes",
+        tipos: [
+          { id: "compras-proveedor" as const, texto: "Recepciones" },
+          { id: "costo-ventas" as const, texto: "Costo de productos" },
+          { id: "ganancia" as const, texto: "Ganancia" },
+          { id: "valor-stock" as const, texto: "Costo de mercadería" },
+        ],
+      },
+      ...GRUPOS_BASE.filter((g) => g.titulo === "Productos" || g.titulo === "Clientes"),
+    ];
+  }
+  return GRUPOS_BASE;
+}
 
 export function CajaListados({
   productos,
@@ -94,6 +152,8 @@ export function CajaListados({
   pagos,
   entradas,
   etiqueta,
+  pedidosFranquicia = [],
+  perfil = "local",
   pending,
   onAnular,
   onVolver,
@@ -106,10 +166,15 @@ export function CajaListados({
   pagos: PagoListado[];
   entradas: MovimientoStock[];
   etiqueta: Record<string, string>;
+  pedidosFranquicia?: import("@/lib/listados").PedidoFranquiciaListado[];
+  perfil?: "local" | "franquicia" | "operador";
   pending: boolean;
   onAnular: (id: string) => void;
   onVolver: () => void;
 }) {
+  const GRUPOS = gruposPara(perfil);
+  const tipoInicial =
+    perfil === "operador" ? ("ventas-franquicia" as TipoListado) : ("caja-dia" as TipoListado);
   const hoy = diaArgentina();
   const diaConMovimientos = useMemo(() => {
     const hayHoy = ventas.some((v) => !v.anulada && diaArgentina(new Date(v.creadoEn)) === hoy);
@@ -119,7 +184,7 @@ export function CajaListados({
       .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn))[0];
     return ultima ? diaArgentina(new Date(ultima.creadoEn)) : hoy;
   }, [ventas, hoy]);
-  const [tipo, setTipo] = useState<TipoListado>("caja-dia");
+  const [tipo, setTipo] = useState<TipoListado>(tipoInicial);
   const [desde, setDesde] = useState(diaConMovimientos);
   const [hasta, setHasta] = useState(diaConMovimientos);
   const [q, setQ] = useState("");
@@ -132,8 +197,13 @@ export function CajaListados({
     q,
   };
   const tabla = useMemo(
-    () => armarListado(tipo, { productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos }, filtro),
-    [tipo, productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, filtro.desde, filtro.hasta, filtro.q],
+    () =>
+      armarListado(
+        tipo,
+        { productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, pedidosFranquicia },
+        filtro,
+      ),
+    [tipo, productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, pedidosFranquicia, filtro.desde, filtro.hasta, filtro.q],
   );
   const ventasVisibles = useMemo(() => {
     if (tipo !== "ventas") return [];
@@ -304,7 +374,14 @@ export function CajaListados({
       )}
       {tipo === "salidas-caja" && (
         <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-          Retiros de efectivo registrados en la caja, por ejemplo pagos a proveedores o gastos.
+          Extracciones del día o del mes: proveedores, uber, sueldos, impuestos, luz, alquiler y otros. Filtrá por fechas para ver el historial.
+        </p>
+      )}
+      {(tipo === "pedidos-operador" || tipo === "ventas-franquicia") && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          {perfil === "franquicia"
+            ? "Pedidos que mandaste al operador central y el importe con los precios que él te asignó."
+            : "Pedidos de las franquicias y lo que les cobraste / asignaste al entregar."}
         </p>
       )}
       {(tipo === "comprobantes-arca" || tipo === "tickets-sin-cae" || tipo === "notas-credito") && (

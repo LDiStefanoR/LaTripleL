@@ -8,6 +8,7 @@ import type { AjustesPrecios, EscalaMora, TasasCuota } from "@/types/ajustes";
 export const AJUSTES_PRECIOS_BASE: AjustesPrecios = {
   descuentoClienteGenerico: 10,
   recargoWeb: 0,
+  margenGanancia: 0,
   ajustePorSeccion: {},
   descuentoClientePorSeccion: {},
   tasasCuota: { ...TASA_CUOTA_BASE },
@@ -69,6 +70,7 @@ export async function leerAjustes(): Promise<AjustesPrecios> {
   return {
     descuentoClienteGenerico: descuento,
     recargoWeb: recargo,
+    margenGanancia: porcentaje(parsed.margenGanancia, 500) ?? 0,
     ajustePorSeccion:
       parsed.ajustePorSeccion && typeof parsed.ajustePorSeccion === "object"
         ? parsed.ajustePorSeccion

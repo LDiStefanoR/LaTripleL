@@ -19,6 +19,8 @@ export type ArqueoCaja = {
   apertura: number;
   esperado: number;
   diferencia: number;
+  dejaEnCaja?: number;
+  extraccionPosterior?: number;
 };
 
 type ArchivoArqueo = {
@@ -62,6 +64,8 @@ export async function registrarArqueo(datos: {
   conteo: ConteoBillete[];
   ventasContado: number;
   ventasEmpleado: number;
+  dejaEnCaja?: number;
+  extraccionPosterior?: number;
 }) {
   const actual = await leerArqueo();
   const hoy = hoyArgentina();
@@ -84,6 +88,9 @@ export async function registrarArqueo(datos: {
     apertura,
     esperado,
     diferencia: datos.tipo === "cierre" ? total - esperado : 0,
+    dejaEnCaja: typeof datos.dejaEnCaja === "number" ? Math.max(0, Math.round(datos.dejaEnCaja)) : undefined,
+    extraccionPosterior:
+      typeof datos.extraccionPosterior === "number" ? Math.max(0, Math.round(datos.extraccionPosterior)) : undefined,
   };
   actual.movimientos.unshift(movimiento);
   await escribirJsonData("arqueo-caja.json", { ...actual, movimientos: actual.movimientos.slice(0, 200) });

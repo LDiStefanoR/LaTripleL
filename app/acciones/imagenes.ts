@@ -10,7 +10,7 @@ import { borrarFotoSitioSiLibre, guardarFotoSitio } from "@/lib/fotos-sitio";
 import { persistirFotosGithub } from "@/lib/persistir-github";
 import { leerRubros } from "@/lib/rubros";
 import { exigirPermisoCaja } from "@/lib/exigir-permiso";
-import { puedeCobrar } from "@/lib/roles";
+import { esFranquiciada, puedeCobrar } from "@/lib/roles";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const TIPOS: Record<string, string> = {
@@ -45,7 +45,7 @@ function revalidarCatalogo() {
 
 async function exigirAdmin() {
   const sesion = await getSesion();
-  if (sesion?.rol !== "admin") {
+  if (sesion?.rol !== "admin" && sesion?.rol !== "operador") {
     return null;
   }
   return sesion;
@@ -174,8 +174,8 @@ export async function guardarPrecioProducto(
   form: FormData,
 ): Promise<EstadoImagen> {
   const sesion = await getSesion();
-  if (sesion?.rol !== "admin") {
-    return { error: "Solo el administrador puede cambiar precios." };
+  if (sesion?.rol !== "admin" && sesion?.rol !== "operador") {
+    return { error: "Solo el operador central puede cambiar precios." };
   }
 
   const productoId = String(form.get("productoId") ?? "");
@@ -526,6 +526,10 @@ export async function guardarCodigosBarra(form: FormData): Promise<EstadoImagen>
 }
 
 export async function crearProductoRapido(form: FormData): Promise<EstadoImagen> {
+  const sesion = await getSesion();
+  if (esFranquiciada(sesion?.rol)) {
+    return { error: "Los artículos los carga el operador central." };
+  }
   if (!(await exigirPermisoCaja("stock"))) {
     return { error: "No tenés permiso para cargar productos desde stock." };
   }

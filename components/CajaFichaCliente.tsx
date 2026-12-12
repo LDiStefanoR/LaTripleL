@@ -2,10 +2,11 @@
 
 import { useState, useTransition } from "react";
 import { actualizarClienteCaja } from "@/app/acciones/deposito";
+import { adminPagoParcial } from "@/app/acciones/cuenta-admin";
 import { CondicionesCliente } from "@/components/CamposCredito";
 import { caja } from "@/components/caja-estilo";
 import type { CompraCaja, DeudaCaja, PersonaCaja } from "@/components/CajaDeposito";
-import { formatoPesos } from "@/lib/format";
+import { digitosMonto, formatoPesos, textoMonto } from "@/lib/format";
 import {
   cuotasHabilitadasDe,
   interesModoDe,
@@ -39,9 +40,12 @@ export function CajaFichaCliente({
   moraCredito = MORA_BASE,
   moraCuenta = MORA_BASE,
   plazoGeneral = 7,
+  sinPrestamos = false,
+  puedeCobrarDeudas = false,
   onVolver,
   onElegir,
   onActualizado,
+  onCobro,
 }: {
   persona: PersonaCaja;
   compras: CompraCaja[];
@@ -50,13 +54,17 @@ export function CajaFichaCliente({
   moraCredito?: number[];
   moraCuenta?: number[];
   plazoGeneral?: number;
+  sinPrestamos?: boolean;
+  puedeCobrarDeudas?: boolean;
   onVolver: () => void;
   onElegir?: () => void;
   onActualizado?: (persona: PersonaCaja) => void;
+  onCobro?: () => void;
 }) {
   const [parche, setParche] = useState<PersonaCaja | null>(null);
   const [editando, setEditando] = useState(false);
   const [aviso, setAviso] = useState("");
+  const [cobrarAbierto, setCobrarAbierto] = useState(false);
   const actual = parche?.id === persona.id ? parche : persona;
   const tasas = tasasCuota ?? TASAS_BASE;
 
@@ -80,7 +88,7 @@ export function CajaFichaCliente({
   const totalAnterior = delAnterior.reduce((s, c) => s + c.total, 0);
   const promedio = propias.length ? Math.round(total / propias.length) : 0;
   const ultima = propias[0];
-  const tieneCredito = actual.limiteEfectivo > 0;
+  const tieneCredito = !sinPrestamos && actual.limiteEfectivo > 0;
   const tieneCuenta = actual.limiteAlmacen > 0;
   const cuotas = cuotasHabilitadasDe(actual);
   const modoInteres = interesModoDe(actual);
@@ -136,6 +144,7 @@ export function CajaFichaCliente({
           moraCredito={moraCredito}
           moraCuenta={moraCuenta}
           plazoGeneral={plazoGeneral}
+          sinPrestamos={sinPrestamos}
           onCancelar={() => setEditando(false)}
           onGuardado={(siguiente, mensaje) => {
             setParche(siguiente);
@@ -153,20 +162,22 @@ export function CajaFichaCliente({
             <Dato etiqueta="Cuenta web" valor={actual.cuentaWeb ? actual.email : "Solo cliente de caja"} />
           </dl>
 
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            <article className="rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm">
-              <p className={caja.kicker}>Crédito</p>
-              <h3 className="font-display text-2xl font-bold">{tieneCredito ? formatoPesos(actual.limiteEfectivo) : "Sin acceso"}</h3>
-              {tieneCredito ? (
-                <ul className="mt-3 space-y-2 text-sm text-neutral-700">
-                  <li>Cuotas: {textoCuotas(cuotas)}</li>
-                  <li>{modoInteres === "propio" ? `Interés de esta ficha. ${interesPropio}` : "Interés de la escala general"}</li>
-                  <li>{textoMoraSemanal(moraC.modo, moraC.porcentaje, "Si se vencen", moraCredito)}</li>
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-neutral-600">Este cliente no puede llevarse plata en cuotas.</p>
-              )}
-            </article>
+          <div className={`mt-4 grid gap-3 ${sinPrestamos ? "" : "lg:grid-cols-2"}`}>
+            {!sinPrestamos && (
+              <article className="rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm">
+                <p className={caja.kicker}>Crédito</p>
+                <h3 className="font-display text-2xl font-bold">{tieneCredito ? formatoPesos(actual.limiteEfectivo) : "Sin acceso"}</h3>
+                {tieneCredito ? (
+                  <ul className="mt-3 space-y-2 text-sm text-neutral-700">
+                    <li>Cuotas: {textoCuotas(cuotas)}</li>
+                    <li>{modoInteres === "propio" ? `Interés de esta ficha. ${interesPropio}` : "Interés de la escala general"}</li>
+                    <li>{textoMoraSemanal(moraC.modo, moraC.porcentaje, "Si se vencen", moraCredito)}</li>
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-neutral-600">Este cliente no puede llevarse plata en cuotas.</p>
+                )}
+              </article>
+            )}
             <article className="rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm">
               <p className={caja.kicker}>Cuenta corriente</p>
               <h3 className="font-display text-2xl font-bold">{tieneCuenta ? formatoPesos(actual.limiteAlmacen) : "Sin acceso"}</h3>
@@ -189,9 +200,14 @@ export function CajaFichaCliente({
       )}
 
       {deuda && deuda.debe > 0 && (
-        <p className="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-900">
-          Deuda pendiente {formatoPesos(deuda.debe)}
-        </p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
+          <p className="text-sm font-bold text-red-900">Deuda pendiente {formatoPesos(deuda.debe + (deuda.interes || 0))}</p>
+          {puedeCobrarDeudas && (
+            <button type="button" className={caja.primario} onClick={() => setCobrarAbierto(true)}>
+              Cobrar deuda
+            </button>
+          )}
+        </div>
       )}
 
       <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -225,7 +241,107 @@ export function CajaFichaCliente({
           </li>
         ))}
       </ul>
+
+      {cobrarAbierto && deuda && deuda.clienteId && (
+        <PopupCobroDeuda
+          deuda={deuda}
+          clienteId={deuda.clienteId}
+          onCerrar={() => setCobrarAbierto(false)}
+          onOk={(mensaje) => {
+            setCobrarAbierto(false);
+            setAviso(mensaje);
+            onCobro?.();
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+function PopupCobroDeuda({
+  deuda,
+  clienteId,
+  onCerrar,
+  onOk,
+}: {
+  deuda: DeudaCaja;
+  clienteId: string;
+  onCerrar: () => void;
+  onOk: (mensaje: string) => void;
+}) {
+  const [monto, setMonto] = useState(String(deuda.debe));
+  const [ticketId, setTicketId] = useState("");
+  const [nota, setNota] = useState("");
+  const [error, setError] = useState("");
+  const [pending, start] = useTransition();
+  const total = deuda.debe + (deuda.interes || 0);
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/50 p-4 pt-16">
+      <div className={`${caja.popup} max-w-md`}>
+        <p className={caja.kicker}>Cobro rápido</p>
+        <h3 className="font-display text-2xl font-bold">Cobrar deuda</h3>
+        <p className="mt-1 text-sm text-neutral-600">
+          {deuda.nombre} debe {formatoPesos(total)}. Queda registrado en el historial del cliente.
+        </p>
+        {deuda.tickets.length > 0 && (
+          <label className="mt-3 block text-sm font-bold">
+            Comprobante (opcional)
+            <select value={ticketId} onChange={(e) => setTicketId(e.target.value)} className={`${CAMPO} mt-1`}>
+              <option value="">Imputar al más viejo</option>
+              {deuda.tickets.map((t) => (
+                <option key={t.id || t.numero} value={t.id || ""}>
+                  {t.numero || "Sin nro"} · {formatoPesos(t.debe)} · {t.fecha}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="mt-3 block text-sm font-bold">
+          Monto a cobrar
+          <input
+            inputMode="numeric"
+            value={textoMonto(monto)}
+            onChange={(e) => setMonto(digitosMonto(e.target.value))}
+            className={`${CAMPO} mt-1`}
+          />
+        </label>
+        <label className="mt-3 block text-sm font-bold">
+          Nota
+          <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Efectivo / transferencia…" className={`${CAMPO} mt-1`} />
+        </label>
+        {error && <p className={`${caja.avisoErrorPlano} mt-3`}>{error}</p>}
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            disabled={pending}
+            className={caja.primario}
+            onClick={() => {
+              const data = new FormData();
+              data.set("clienteId", clienteId);
+              if (ticketId) data.set("ticketId", ticketId);
+              data.set("monto", monto);
+              data.set("nota", nota || "Cobro en caja");
+              data.set("medio", "caja");
+              setError("");
+              start(async () => {
+                const r = await adminPagoParcial(data);
+                if (r?.error) {
+                  setError(r.error);
+                  return;
+                }
+                onOk(r?.ok || "Cobro registrado.");
+              });
+            }}
+          >
+            {pending ? "Cobrando…" : "Cobrar"}
+          </button>
+          <button type="button" className={caja.boton} onClick={onCerrar}>
+            Cancelar
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -235,6 +351,7 @@ function EditorCliente({
   moraCredito,
   moraCuenta,
   plazoGeneral,
+  sinPrestamos,
   onCancelar,
   onGuardado,
 }: {
@@ -243,11 +360,12 @@ function EditorCliente({
   moraCredito: number[];
   moraCuenta: number[];
   plazoGeneral: number;
+  sinPrestamos: boolean;
   onCancelar: () => void;
   onGuardado: (persona: PersonaCaja, mensaje: string) => void;
 }) {
   const [web, setWeb] = useState(false);
-  const [credito, setCredito] = useState(persona.limiteEfectivo > 0);
+  const [credito, setCredito] = useState(!sinPrestamos && persona.limiteEfectivo > 0);
   const [corriente, setCorriente] = useState(persona.limiteAlmacen > 0);
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
@@ -260,7 +378,7 @@ function EditorCliente({
         const data = new FormData(e.currentTarget);
         data.set("id", persona.id);
         if (!persona.cuentaWeb && web) data.set("cuentaWeb", "1");
-        if (credito) data.set("credito", "1");
+        if (!sinPrestamos && credito) data.set("credito", "1");
         if (corriente) data.set("cuentaCorriente", "1");
         setError("");
         start(async () => {
@@ -326,20 +444,22 @@ function EditorCliente({
         <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">
           Condiciones de pago
         </p>
-        <label className="flex items-start gap-3 rounded-xl border border-neutral-200 bg-white px-3 py-3 text-sm">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={credito}
-            onChange={(e) => setCredito(e.target.checked)}
-          />
-          <span>
-            <span className="block font-black">Préstamos</span>
-            <span className="text-xs font-semibold text-neutral-600">
-              Crédito en efectivo / dinero prestado (con cuotas).
+        {!sinPrestamos && (
+          <label className="flex items-start gap-3 rounded-xl border border-neutral-200 bg-white px-3 py-3 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={credito}
+              onChange={(e) => setCredito(e.target.checked)}
+            />
+            <span>
+              <span className="block font-black">Préstamos</span>
+              <span className="text-xs font-semibold text-neutral-600">
+                Crédito en efectivo / dinero prestado (con cuotas).
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+        )}
         <label className="flex items-start gap-3 rounded-xl border border-neutral-200 bg-white px-3 py-3 text-sm">
           <input
             type="checkbox"
@@ -355,9 +475,9 @@ function EditorCliente({
           </span>
         </label>
       </div>
-      {(credito || corriente) && (
+      {((!sinPrestamos && credito) || corriente) && (
         <CondicionesCliente
-          credito={credito}
+          credito={!sinPrestamos && credito}
           corriente={corriente}
           ficha={persona}
           tasas={tasas}
@@ -400,27 +520,33 @@ function Campo({
   return (
     <label className="text-sm font-bold">
       {etiqueta}
-      {requerido ? " *" : ""}
-      <input name={nombre} required={requerido} inputMode={modo} type={tipo} defaultValue={valor} className={`${CAMPO} mt-1`} />
+      <input
+        name={nombre}
+        defaultValue={valor}
+        required={requerido}
+        inputMode={modo}
+        type={tipo}
+        className={`${CAMPO} mt-1`}
+      />
     </label>
   );
 }
 
 function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 shadow-sm">
-      <dt className="text-xs font-semibold text-neutral-500">{etiqueta}</dt>
-      <dd className="mt-1 text-sm font-semibold">{valor}</dd>
+    <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3">
+      <dt className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">{etiqueta}</dt>
+      <dd className="mt-1 text-sm font-semibold text-neutral-900">{valor}</dd>
     </div>
   );
 }
 
 function Stat({ titulo, valor, detalle }: { titulo: string; valor: string; detalle: string }) {
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 shadow-sm">
-      <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">{titulo}</p>
-      <p className="mt-1 font-display text-2xl font-bold">{valor}</p>
+    <article className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 shadow-sm">
+      <p className="text-[11px] font-bold uppercase tracking-wide text-neutral-500">{titulo}</p>
+      <p className="font-display text-xl font-bold">{valor}</p>
       <p className="text-xs text-neutral-500">{detalle}</p>
-    </div>
+    </article>
   );
 }

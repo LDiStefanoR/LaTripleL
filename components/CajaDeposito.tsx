@@ -115,7 +115,7 @@ export type DeudaCaja = {
   debe: number;
   interes: number;
   semanas: number;
-  tickets: { numero: string; fecha: string; descripcion: string; debe: number }[];
+  tickets: { id?: string; numero: string; fecha: string; descripcion: string; debe: number }[];
 };
 
 type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "inventario";
@@ -137,6 +137,9 @@ export function CajaDeposito({
   deudas,
   esAdmin,
   esSuper = false,
+  gestionaEmpleados = false,
+  inicioMant,
+  inicioStock,
   franquicias = [],
   pedidosFranquicia = [],
   etiqueta,
@@ -157,6 +160,9 @@ export function CajaDeposito({
   franquiciaId = "",
   exigirArqueo = false,
   billetesArqueo = [100, 200, 500, 1000, 2000, 10000, 20000],
+  onPedidoCentral,
+  puedeCobrarDeudas = false,
+  sinPrestamos = false,
   onSalir,
 }: {
   modo: ModoDeposito;
@@ -170,6 +176,9 @@ export function CajaDeposito({
   deudas: DeudaCaja[];
   esAdmin: boolean;
   esSuper?: boolean;
+  gestionaEmpleados?: boolean;
+  inicioMant?: PantallaMant;
+  inicioStock?: PantallaStock;
   franquicias?: FranquiciaLocal[];
   pedidosFranquicia?: PedidoFranquicia[];
   etiqueta: Record<string, string>;
@@ -190,12 +199,15 @@ export function CajaDeposito({
   franquiciaId?: string;
   exigirArqueo?: boolean;
   billetesArqueo?: number[];
+  onPedidoCentral?: () => void;
+  puedeCobrarDeudas?: boolean;
+  sinPrestamos?: boolean;
   onSalir: () => void;
 }) {
   const router = useRouter();
-  const [stock, setStock] = useState<PantallaStock>("menu");
+  const [stock, setStock] = useState<PantallaStock>(inicioStock ?? "menu");
   const [mant, setMant] = useState<PantallaMant>(
-    modo === "clientes" ? "clientes" : modo === "productos" ? "productos" : "menu",
+    inicioMant ?? (modo === "clientes" ? "clientes" : modo === "productos" ? "productos" : "menu"),
   );
   function volverSeccion() {
     if (modo === "clientes" || modo === "productos") onSalir();
@@ -237,6 +249,7 @@ export function CajaDeposito({
   );
 
   if (modo === "stock" && stock === "menu") {
+    const esLocalFranquicia = !esAdmin && (Boolean(franquiciaId) || gestionaEmpleados);
     return (
       <MenuStock
         onPedido={() => setStock("pedido")}
@@ -244,7 +257,8 @@ export function CajaDeposito({
         onRegularizar={() => setStock("regularizar")}
         onInventario={() => setStock("inventario")}
         onSalir={onSalir}
-        ocultarProveedor={!esAdmin && Boolean(franquiciaId)}
+        ocultarProveedor={esLocalFranquicia}
+        onPedidoCentral={esLocalFranquicia ? onPedidoCentral : undefined}
       />
     );
   }
@@ -261,7 +275,8 @@ export function CajaDeposito({
         aviso={aviso}
         onVolver={() => {
           setMensaje(null);
-          setStock("menu");
+          if (inicioStock === "pedido") onSalir();
+          else setStock("menu");
         }}
         onGenerar={(data) => run(() => generarPedidoProveedor(data))}
         onActualizar={(data) => run(() => actualizarPedidoCaja(data))}
@@ -325,6 +340,7 @@ export function CajaDeposito({
           setStock("menu");
         }}
         onGuardar={(data) => run(() => actualizarInventarioCaja(data))}
+        soloCantidad={!esAdmin && (Boolean(franquiciaId) || gestionaEmpleados)}
       />
     );
   }
@@ -341,7 +357,7 @@ export function CajaDeposito({
                 Datos del local
               </button>
             )}
-            {(esAdmin || esSuper || franquiciaId) && (
+            {(esAdmin || esSuper || gestionaEmpleados) && (
               <button type="button" className={BOTON} onClick={() => setMant("empleados")}>
                 Empleados
               </button>
@@ -399,9 +415,9 @@ export function CajaDeposito({
             )}
           </GrupoMant>
           {esSuper && (
-            <GrupoMant titulo="Superadministrador">
+            <GrupoMant titulo="Franquiciadas">
               <button type="button" className={BOTON} onClick={() => setMant("franquicias")}>
-                Franquicias
+                Franquiciadas
               </button>
             </GrupoMant>
           )}
@@ -547,7 +563,8 @@ export function CajaDeposito({
         pending={pending}
         onVolver={() => {
           setMensaje(null);
-          setMant("menu");
+          if (inicioMant === "proveedores") onSalir();
+          else setMant("menu");
         }}
         onGuardar={(data) => run(() => guardarProveedorCaja(data))}
         campos={[
@@ -573,7 +590,10 @@ export function CajaDeposito({
     const clientes = personas.filter((p) => p.rol === "cliente");
     const abierta = clientes.find((p) => p.id === fichaCliente) ?? null;
     if (abierta) {
-      const deuda = deudas.find((d) => d.email.trim().toLowerCase() === abierta.email.trim().toLowerCase()) ?? null;
+      const deuda =
+        deudas.find((d) => d.clienteId && d.clienteId === abierta.id) ??
+        deudas.find((d) => d.email.trim().toLowerCase() === abierta.email.trim().toLowerCase()) ??
+        null;
       return (
         <CajaFichaCliente
           persona={abierta}
@@ -583,7 +603,10 @@ export function CajaDeposito({
           moraCredito={moraCredito}
           moraCuenta={moraCuenta}
           plazoGeneral={plazoCuenta}
+          sinPrestamos={sinPrestamos}
+          puedeCobrarDeudas={puedeCobrarDeudas}
           onVolver={() => setFichaCliente(null)}
+          onCobro={() => router.refresh()}
         />
       );
     }
@@ -597,6 +620,7 @@ export function CajaDeposito({
             moraCredito={moraCredito}
             moraCuenta={moraCuenta}
             plazoGeneral={plazoCuenta}
+            sinPrestamos={sinPrestamos}
             aviso={mensaje?.error ?? ""}
             onCancelar={() => {
               setMensaje(null);
@@ -652,18 +676,22 @@ export function CajaDeposito({
 
   return (
     <EmpleadosCaja
-      personas={personas.filter((p) =>
-        franquiciaId
-          ? p.franquiciaId === franquiciaId || p.id === franquiciaId
-          : p.rol === "caja" || p.rol === "admin" || p.rol === "superadmin" || p.rol === "franquiciado",
-      )}
+      personas={personas.filter((p) => {
+        if (p.rol !== "caja") return false;
+        // Franquiciada: solo su gente. Operador/admin: solo caja central, nunca empleados de una franquicia.
+        if (gestionaEmpleados && franquiciaId) return p.franquiciaId === franquiciaId;
+        if (esAdmin || esSuper) return !p.franquiciaId;
+        return p.franquiciaId === franquiciaId;
+      })}
       aviso={aviso}
       pending={pending}
       esAdmin={esAdmin}
-      esSuper={esSuper}
+      gestionaPropios={gestionaEmpleados && Boolean(franquiciaId)}
+      esSuper={false}
       onVolver={() => {
         setMensaje(null);
-        setMant("menu");
+        if (inicioMant === "empleados") onSalir();
+        else setMant("menu");
       }}
       onCrear={(data) =>
         new Promise((resolve) => {
@@ -707,6 +735,7 @@ function EmpleadosCaja({
   pending,
   esAdmin,
   esSuper = false,
+  gestionaPropios = false,
   clientes,
   onVolver,
   onCrear,
@@ -718,6 +747,7 @@ function EmpleadosCaja({
   pending: boolean;
   esAdmin: boolean;
   esSuper?: boolean;
+  gestionaPropios?: boolean;
   clientes: PersonaCaja[];
   onVolver: () => void;
   onCrear: (data: FormData) => Promise<EstadoDeposito | null | void>;
@@ -748,23 +778,25 @@ function EmpleadosCaja({
           <CampoLocal nombre="email" etiqueta="Mail" defaultValue="" />
           <CampoLocal nombre="pin" etiqueta="PIN" defaultValue="" required />
         </div>
-        {(esAdmin || esSuper) && (
-          <label className="text-sm font-bold">
-            Rol
-            <select name="rol" defaultValue="caja" className={`${CAMPO} mt-1`}>
-              <option value="caja">Empleado de caja</option>
-              <option value="franquiciado">Franquiciado</option>
-            </select>
-          </label>
-        )}
-        <PermisosMenu elegidos={["venta", "listados", "stock", "clientes", "productos"]} />
+        <p className="text-xs text-neutral-600">
+          {gestionaPropios
+            ? "Son empleados de tu local. El cobro de deudas se marca abajo al editar."
+            : "Empleados de la caja central. Las franquiciadas se cargan en Franquicias."}
+        </p>
+        <PermisosMenu
+          elegidos={
+            gestionaPropios
+              ? ["venta", "listados", "stock", "clientes", "deudas"]
+              : ["venta", "listados", "stock", "clientes", "productos"]
+          }
+        />
         <button type="submit" disabled={pending} className={caja.primario}>
           {pending ? "Guardando…" : "Cargar empleado"}
         </button>
       </form>
       <ul className="mt-4 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
         {personas.map((p) => {
-          const permisos = permisosCajaDe(p.rol, p.permisosCaja);
+          const permisos = permisosCajaDe(p.rol, p.permisosCaja, p.franquiciaId);
           return (
             <li key={p.id} className="border-b border-neutral-200 px-3 py-3 last:border-0">
               <div className="flex items-start justify-between gap-3">
@@ -775,14 +807,14 @@ function EmpleadosCaja({
                       ? "Administración · todo el menú"
                       : p.rol === "superadmin"
                         ? "Superadministrador · franquicias y sus pedidos"
-                        : p.rol === "franquiciado"
-                          ? "Franquiciado · su caja, su stock y sus pedidos"
+                        : p.rol === "franquiciada" || p.rol === "franquiciado"
+                          ? "Franquiciada · su local, sus empleados y sus pedidos"
                         : permisos.map((permiso) => ETIQUETA_PERMISO_CAJA[permiso]).join(" · ")}
                   </p>
                   <p className="text-xs text-neutral-500">{p.telefono || p.email}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  {esAdmin && (p.rol === "caja" || p.rol === "franquiciado") && (
+                  {(esAdmin || (gestionaPropios && p.rol === "caja")) && (p.rol === "caja" || p.rol === "franquiciada" || p.rol === "franquiciado") && (
                     <button type="button" className={caja.boton} onClick={() => setEditando(editando === p.id ? null : p.id)}>
                       Editar
                     </button>
@@ -823,8 +855,16 @@ function EmpleadosCaja({
                   <fieldset className="grid gap-2 sm:grid-cols-2">
                     <legend className="mb-1 text-sm font-black">Reglas de cobro</legend>
                     <label className="flex items-center gap-2 text-sm font-bold">
-                      <input type="checkbox" name="impedirCobrarDeudas" value="1" defaultChecked={p.reglasEmpleado?.impedirCobrarDeudas} />
-                      Impedir cobrar deudas
+                      <input
+                        type="checkbox"
+                        name="puedeCobrarDeudas"
+                        value="1"
+                        defaultChecked={
+                          !p.reglasEmpleado?.impedirCobrarDeudas &&
+                          (p.permisosCaja?.includes("deudas") || !p.permisosCaja)
+                        }
+                      />
+                      Puede cobrar deudas (es un riesgo)
                     </label>
                     <label className="flex items-center gap-2 text-sm font-bold">
                       <input type="checkbox" name="puedeBorrarLinea" value="1" defaultChecked={p.reglasEmpleado?.puedeBorrarLinea !== false} />
