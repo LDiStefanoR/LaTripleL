@@ -1,28 +1,13 @@
 import { randomUUID } from "crypto";
 import { escribirJsonData, leerJsonData } from "@/lib/data-fs";
 import { hoyArgentina } from "@/lib/caja";
+import type { RetiroCaja } from "@/lib/retiros-caja-shared";
 
-export const RUBROS_EXTRACCION = [
-  "Proveedores",
-  "Uber / envíos",
-  "Sueldos",
-  "Impuestos",
-  "Luz",
-  "Alquiler",
-  "Varios",
-] as const;
-
-export type RubroExtraccion = (typeof RUBROS_EXTRACCION)[number] | string;
-
-export type RetiroCaja = {
-  id: string;
-  creadoEn: string;
-  empleado: string;
-  empleadoEmail: string;
-  concepto: string;
-  rubro?: RubroExtraccion;
-  monto: number;
-};
+export {
+  RUBROS_EXTRACCION,
+  type RubroExtraccion,
+  type RetiroCaja,
+} from "@/lib/retiros-caja-shared";
 
 export async function leerRetirosCaja(): Promise<RetiroCaja[]> {
   const parsed = await leerJsonData<RetiroCaja[]>("retiros-caja.json", []);

@@ -22,7 +22,7 @@ import type { EscalaEnvio } from "@/types/ajustes";
 import type { MedioPago } from "@/lib/medios-pago";
 import { diaArgentina, etiquetaFormaPago, fechaCaeTxt, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
 import type { ComprobanteCompra } from "@/lib/deposito";
-import { RUBROS_EXTRACCION, type RetiroCaja } from "@/lib/retiros-caja";
+import { RUBROS_EXTRACCION, type RetiroCaja } from "@/lib/retiros-caja-shared";
 import type { ArqueoCaja } from "@/lib/arqueo-caja";
 import type { IncidenciaCaja } from "@/lib/incidencias";
 import type { VentaCaja } from "@/lib/caja";
