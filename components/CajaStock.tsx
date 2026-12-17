@@ -25,6 +25,8 @@ export function MenuStock({
   onSalir,
   ocultarProveedor = false,
   onPedidoCentral,
+  /** Franquicia / empleado local: solo pedir mercadería, sin tocar stock ni precios. */
+  soloPedidosMercaderia = false,
 }: {
   onPedido: () => void;
   onEntrada: () => void;
@@ -34,6 +36,7 @@ export function MenuStock({
   ocultarProveedor?: boolean;
   /** Franquicia: pedir mercadería al operador (ve precios que él asigna). */
   onPedidoCentral?: () => void;
+  soloPedidosMercaderia?: boolean;
 }) {
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
@@ -41,28 +44,49 @@ export function MenuStock({
       <h2 className={caja.titulo}>Stock</h2>
       {onPedidoCentral && (
         <p className="mt-2 max-w-2xl text-sm text-neutral-600">
-          Lo principal es armar el ticket de pedido al operador: bajos de stock, por sección, con total estimado.
+          {soloPedidosMercaderia
+            ? "Desde acá pedís mercadería al operador central. No se cambian stock ni precios."
+            : "Lo principal es armar el ticket de pedido al operador: stock, mínimos, por categoría y total estimado."}
         </p>
       )}
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         {onPedidoCentral && (
           <div className="sm:col-span-2">
-            <TarjetaAccion
-              icono={<IconoPedido />}
-              titulo="Pedir al operador"
-              detalle="Bajos de stock, búsqueda por código o nombre, cantidades y previsualización del total"
+            <button
+              type="button"
               onClick={onPedidoCentral}
-            />
+              className="group relative flex w-full min-h-[7.5rem] items-center gap-5 overflow-hidden rounded-3xl border-2 border-movipack bg-gradient-to-br from-movipack via-movipack to-movipack-dark px-5 py-5 text-left text-white shadow-xl shadow-movipack/30 transition hover:brightness-110 focus:outline-none focus:ring-4 focus:ring-confetti/50"
+            >
+              <span
+                className="pointer-events-none absolute -right-6 -top-8 h-36 w-36 rounded-full bg-confetti/25 blur-2xl"
+                aria-hidden
+              />
+              <span className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-4xl ring-2 ring-white/40">
+                📦
+              </span>
+              <span className="relative min-w-0">
+                <span className="block font-display text-2xl font-bold leading-tight sm:text-3xl">
+                  Pedidos de mercadería
+                </span>
+                <span className="mt-1 block text-sm font-semibold text-white/90 sm:text-base">
+                  Ver stock y mínimos por categoría · cargar cantidades · enviar el ticket al operador
+                </span>
+              </span>
+            </button>
           </div>
         )}
-        {!ocultarProveedor && (
+        {!soloPedidosMercaderia && !ocultarProveedor && (
           <TarjetaAccion icono={<IconoPedido />} titulo="Pedido al proveedor" detalle="Armar y exportar el pedido" onClick={onPedido} />
         )}
-        {!ocultarProveedor && (
+        {!soloPedidosMercaderia && !ocultarProveedor && (
           <TarjetaAccion icono={<IconoEntrada />} titulo="Entrada de stock" detalle="Sumar mercadería y actualizar el costo" onClick={onEntrada} />
         )}
-        <TarjetaAccion icono={<IconoRegularizar />} titulo="Regularizar stock" detalle="Corregir o descontar lo contado" onClick={onRegularizar} />
-        <TarjetaAccion icono={<IconoInventario />} titulo="Inventario" detalle="Ver, filtrar y editar productos" onClick={onInventario} />
+        {!soloPedidosMercaderia && (
+          <TarjetaAccion icono={<IconoRegularizar />} titulo="Regularizar stock" detalle="Corregir o descontar lo contado" onClick={onRegularizar} />
+        )}
+        {!soloPedidosMercaderia && (
+          <TarjetaAccion icono={<IconoInventario />} titulo="Inventario" detalle="Ver, filtrar y editar productos" onClick={onInventario} />
+        )}
       </div>
       <button type="button" className={`${caja.boton} mt-8`} onClick={onSalir}>
         Salir

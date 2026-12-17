@@ -909,13 +909,13 @@ export function CajaPanel({
         <p className={caja.meta}>
           Hoy {formatoPesos(totalDia)} · {ventasOk.length} ventas
         </p>
-        {rol !== "operador" && (
+        {rol !== "operador" && cajaAbiertaPorMi && (
           <button
             type="button"
             className={caja.botonHeader}
-            onClick={() => setTurno(cajaAbiertaPorMi ? "cierre" : "apertura")}
+            onClick={() => setTurno("cierre")}
           >
-            {cajaAbiertaPorMi ? "Cerrar caja" : cajaAbiertaPorOtro ? "Continuar caja" : "Abrir caja"}
+            Cerrar caja
           </button>
         )}
         <div className="ml-auto flex gap-2">
@@ -957,7 +957,6 @@ export function CajaPanel({
           onPedidosFranquicia={rol === "operador" ? () => setVista("pedidosFranquicia") : undefined}
           onEmpleados={esFranquiciada(rol) ? () => setVista("empleados") : undefined}
           onExtracciones={esFranquiciada(rol) || Boolean(franquiciaId) || rol === "caja" || esAdmin ? () => setVista("extracciones") : undefined}
-          onCierreCaja={rol !== "operador" ? () => setTurno(cajaAbiertaPorMi ? "cierre" : "apertura") : undefined}
           onHistorialCaja={rol !== "operador" ? () => setVista("historialCaja") : undefined}
           cajaAbierta={cajaAbierta}
           cajaAbiertaPorMi={cajaAbiertaPorMi}
@@ -965,7 +964,9 @@ export function CajaPanel({
           onDeudas={
             esAdmin ||
             esFranquiciada(rol) ||
-            permisos.includes("deudas")
+            rol === "caja" ||
+            permisos.includes("deudas") ||
+            Boolean(franquiciaId)
               ? () => {
                   setDeudaAbierta(null);
                   setVista("deudas");
@@ -1599,7 +1600,9 @@ export function CajaPanel({
           envio={envio}
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
-          onPedidoCentral={esFranquiciada(rol) ? () => setVista("reposicion") : undefined}
+          onPedidoCentral={
+            esFranquiciada(rol) || Boolean(franquiciaId) ? () => setVista("reposicion") : undefined
+          }
           onSalir={() => setVista("inicio")}
         />
       )}
@@ -2123,7 +2126,6 @@ function MenuCaja({
   onPedidosFranquicia,
   onEmpleados,
   onExtracciones,
-  onCierreCaja,
   onHistorialCaja,
   cajaAbierta = false,
   cajaAbiertaPorMi = false,
@@ -2151,7 +2153,6 @@ function MenuCaja({
   onPedidosFranquicia?: () => void;
   onEmpleados?: () => void;
   onExtracciones?: () => void;
-  onCierreCaja?: () => void;
   onHistorialCaja?: () => void;
   cajaAbierta?: boolean;
   cajaAbiertaPorMi?: boolean;
@@ -2226,14 +2227,14 @@ function MenuCaja({
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
-              {puede("deudas") && onDeudas && (
+              {onDeudas && (
                 <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Cobrar, imputar y ver comprobantes" onClick={onDeudas} />
               )}
               {puede("stock") && (
                 <TarjetaAccion
                   icono={<IconoStock />}
                   titulo="Stock"
-                  detalle="Pedir al operador, bajos de stock e inventario"
+                  detalle="📦 Pedidos de mercadería al operador"
                   onClick={onStock}
                 />
               )}
@@ -2255,20 +2256,6 @@ function MenuCaja({
               )}
               {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Regularizaciones y borrados de línea" onClick={onIncidencias} />}
               {onExtracciones && <TarjetaAccion icono={<IconoDeuda />} titulo="Extracciones" detalle="Gastos del día: proveedores, uber, sueldos…" onClick={onExtracciones} />}
-              {onCierreCaja && (
-                <TarjetaAccion
-                  icono={<IconoVenta />}
-                  titulo={cajaAbiertaPorMi ? "Cerrar caja" : cajaAbierta ? "Continuar caja" : "Abrir caja"}
-                  detalle={
-                    cajaAbiertaPorMi
-                      ? "Contar billetes, efectivo esperado y lo que dejás"
-                      : cajaAbierta
-                        ? `Quedó abierta por ${empleadoCajaAbierta}. Registrá el efectivo encontrado`
-                        : "Contá los billetes para abrir el turno"
-                  }
-                  onClick={onCierreCaja}
-                />
-              )}
               {onHistorialCaja && (
                 <TarjetaAccion
                   icono={<IconoListado />}
@@ -2311,7 +2298,7 @@ function MenuCaja({
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
-            {puede("deudas") && onDeudas && (
+            {onDeudas && (
               <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Cobrar, imputar y ver comprobantes" onClick={onDeudas} />
             )}
             {puede("listados") && <TarjetaAccion icono={<IconoListado />} titulo="Listados" detalle="Ventas, stock y clientes" onClick={onListados} />}
@@ -2341,20 +2328,6 @@ function MenuCaja({
               />
             )}
             {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Borrados de caja y cambios de stock" onClick={onIncidencias} />}
-            {onCierreCaja && (
-              <TarjetaAccion
-                icono={<IconoVenta />}
-                titulo={cajaAbiertaPorMi ? "Cerrar caja" : cajaAbierta ? "Continuar caja" : "Abrir caja"}
-                detalle={
-                  cajaAbiertaPorMi
-                    ? "Arqueo del turno"
-                    : cajaAbierta
-                      ? `Quedó abierta por ${empleadoCajaAbierta}`
-                      : "Abrir turno contando billetes"
-                }
-                onClick={onCierreCaja}
-              />
-            )}
             {onHistorialCaja && (
               <TarjetaAccion
                 icono={<IconoListado />}

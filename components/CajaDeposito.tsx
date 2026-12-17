@@ -259,6 +259,7 @@ export function CajaDeposito({
         onSalir={onSalir}
         ocultarProveedor={esLocalFranquicia}
         onPedidoCentral={esLocalFranquicia ? onPedidoCentral : undefined}
+        soloPedidosMercaderia={esLocalFranquicia}
       />
     );
   }

@@ -59,7 +59,7 @@ export function PedidoFranquiciaPanel({
   const [cantidades, setCantidades] = useState<Record<string, string>>({});
   const [grupo, setGrupo] = useState("");
   const [buscar, setBuscar] = useState("");
-  const [soloBajos, setSoloBajos] = useState(true);
+  const [soloBajos, setSoloBajos] = useState(false);
 
   const grupos = useMemo(() => {
     const claves = new Set(productos.map((p) => p.seccion));
@@ -83,12 +83,14 @@ export function PedidoFranquiciaPanel({
         );
       })
       .sort((a, b) => {
+        const sa = (etiqueta[a.seccion] ?? a.seccion).localeCompare(etiqueta[b.seccion] ?? b.seccion, "es");
+        if (sa !== 0) return sa;
         const ba = bajoMinimo(a) ? 0 : 1;
         const bb = bajoMinimo(b) ? 0 : 1;
         if (ba !== bb) return ba - bb;
         return nombreVitrina(a.nombre).localeCompare(nombreVitrina(b.nombre), "es");
       });
-  }, [productos, grupo, soloBajos, buscar]);
+  }, [productos, grupo, soloBajos, buscar, etiqueta]);
 
   const ticket = useMemo(() => {
     return Object.entries(cantidades)
@@ -158,11 +160,11 @@ export function PedidoFranquiciaPanel({
 
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
-      <p className={caja.kicker}>Stock · Pedido al operador</p>
-      <h2 className="font-display text-3xl font-bold">Ticket de pedido</h2>
+      <p className={caja.kicker}>📦 Pedidos de mercadería</p>
+      <h2 className="font-display text-3xl font-bold">Ticket al operador</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
-        Mirá lo que está bajo el mínimo, buscá por código o nombre, cargá cantidades y enviá el ticket al operador central.
-        Los precios los fija él; acá ves el total estimado del pedido.
+        Productos con stock actual y mínimo, agrupados por categoría. Elegí cuánto pedir, mirá el subtotal y enviá el
+        comprobante al operador central. No cambia stock ni precios del local.
       </p>
       {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
 
@@ -214,52 +216,61 @@ export function PedidoFranquiciaPanel({
               No hay productos con ese filtro.
             </li>
           )}
-          {lista.map((p) => {
+          {lista.map((p, i) => {
             const stock = typeof p.stock === "number" ? p.stock : 0;
             const min = typeof p.stockMinimo === "number" ? p.stockMinimo : null;
             const bajo = bajoMinimo(p);
+            const seccionAnt = i > 0 ? lista[i - 1].seccion : "";
+            const mostrarGrupo = !grupo && p.seccion !== seccionAnt;
             return (
-              <li
-                key={p.id}
-                className={`grid grid-cols-[1fr_5.5rem] items-center gap-2 border-b border-neutral-100 px-3 py-2 text-sm last:border-0 sm:grid-cols-[1fr_7rem_5.5rem] ${
-                  bajo ? "bg-amber-50/80" : ""
-                }`}
-              >
-                <span>
-                  <span className="font-bold">{nombreVitrina(p.nombre)}</span>
-                  <span className="block text-xs text-neutral-500">
-                    {etiqueta[p.seccion] ?? p.seccion} · stock {stock}
-                    {min != null ? ` · mín ${min}` : " · sin mínimo"}
-                    {p.precioOperador != null && p.precioOperador > 0
-                      ? ` · ${formatoPesos(p.precioOperador)}`
-                      : " · sin precio del operador"}
+              <li key={p.id} className="border-b border-neutral-100 last:border-0">
+                {mostrarGrupo && (
+                  <p className="sticky top-0 z-[1] border-b border-movipack/15 bg-movipack/10 px-3 py-1.5 text-xs font-black uppercase tracking-wide text-movipack">
+                    {etiqueta[p.seccion] ?? p.seccion}
+                  </p>
+                )}
+                <div
+                  className={`grid grid-cols-[1fr_5.5rem] items-center gap-2 px-3 py-2 text-sm sm:grid-cols-[1fr_7rem_5.5rem] ${
+                    bajo ? "bg-amber-50/80" : ""
+                  }`}
+                >
+                  <span>
+                    <span className="font-bold">{nombreVitrina(p.nombre)}</span>
+                    <span className="block text-xs text-neutral-500">
+                      Stock {stock}
+                      {min != null ? ` · mín ${min}` : " · sin mínimo"}
+                      {bajo ? " · bajo" : ""}
+                      {p.precioOperador != null && p.precioOperador > 0
+                        ? ` · ${formatoPesos(p.precioOperador)}`
+                        : ""}
+                    </span>
                   </span>
-                </span>
-                <span className="hidden text-right text-xs font-semibold text-neutral-500 sm:block">
-                  {p.codigo}
-                </span>
-                <input
-                  inputMode="numeric"
-                  value={cantidades[p.id] ?? ""}
-                  onChange={(e) => setCantidad(p.id, e.target.value)}
-                  placeholder="0"
-                  aria-label={`Cantidad ${p.nombre}`}
-                  className={`${caja.campo} text-right`}
-                />
+                  <span className="hidden text-right text-xs font-semibold text-neutral-500 sm:block">
+                    {p.codigo}
+                  </span>
+                  <input
+                    inputMode="numeric"
+                    value={cantidades[p.id] ?? ""}
+                    onChange={(e) => setCantidad(p.id, e.target.value)}
+                    placeholder="0"
+                    aria-label={`Cantidad ${p.nombre}`}
+                    className={`${caja.campo} text-right`}
+                  />
+                </div>
               </li>
             );
           })}
         </ul>
 
-        <aside className="h-fit rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-neutral-500">
-            Previsualización del ticket
+        <aside className="h-fit rounded-2xl border-2 border-movipack/30 bg-white p-4 shadow-md shadow-movipack/10">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-movipack">
+            Desglose del pedido
           </p>
-          <p className="mt-1 font-display text-2xl font-bold">
+          <p className="mt-1 font-display text-2xl font-bold text-neutral-900">
             {unidadesTicket} u. · {formatoPesos(totalTicket)}
           </p>
           <p className="mt-1 text-xs text-neutral-500">
-            Total estimado con precios del operador. Si falta precio, esa línea suma $0 hasta que él cotice.
+            Subtotal estimado con precios del operador. Si falta precio, esa línea suma $0 hasta que él cotice.
           </p>
           <ul className="mt-3 max-h-64 space-y-2 overflow-auto text-sm">
             {ticket.length === 0 && (
@@ -271,17 +282,26 @@ export function PedidoFranquiciaPanel({
                   <span className="font-bold">
                     {l.cantidad} × {nombreVitrina(l.producto.nombre)}
                   </span>
-                  <span className="block text-xs text-neutral-500">{l.producto.codigo}</span>
+                  <span className="block text-xs text-neutral-500">
+                    {l.producto.codigo}
+                    {l.precio > 0 ? ` · ${formatoPesos(l.precio)} c/u` : ""}
+                  </span>
                 </span>
-                <span className="shrink-0 font-semibold">
+                <span className="shrink-0 font-semibold text-movipack">
                   {l.precio > 0 ? formatoPesos(l.subtotal) : "—"}
                 </span>
               </li>
             ))}
           </ul>
+          {ticket.length > 0 && (
+            <p className="mt-3 flex justify-between border-t border-neutral-200 pt-2 text-sm font-black">
+              <span>Total</span>
+              <span className="text-movipack">{formatoPesos(totalTicket)}</span>
+            </p>
+          )}
           <div className="mt-4 flex flex-col gap-2">
-            <button type="button" disabled={pending || ticket.length === 0} className={caja.primario} onClick={enviar}>
-              {pending ? "Enviando…" : "Enviar ticket al operador"}
+            <button type="button" disabled={pending || ticket.length === 0} className={caja.primarioAlto} onClick={enviar}>
+              {pending ? "Enviando…" : "📦 Enviar pedido al operador"}
             </button>
             <button type="button" className={caja.boton} onClick={onVolver}>
               Volver
