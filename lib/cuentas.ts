@@ -85,6 +85,101 @@ function masDias(fecha: string, dias: number) {
   return d.toISOString().slice(0, 10);
 }
 
+export function claveNombreCliente(nombre: string) {
+  return nombre
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ");
+}
+
+/** Email real de contacto; vacíos y @cuenta.latriplel.com no cuentan como identidad distinta. */
+function emailIdentidad(email: string) {
+  const e = normalizarEmail(email || "");
+  if (!e || e.endsWith("@cuenta.latriplel.com")) return "";
+  return e;
+}
+
+function elegirClienteCanonico(grupo: ClienteFiado[], data: BaseCuentas) {
+  return [...grupo].sort((a, b) => {
+    const ticketsA = data.tickets.filter((t) => t.clienteId === a.id).length;
+    const ticketsB = data.tickets.filter((t) => t.clienteId === b.id).length;
+    if (ticketsB !== ticketsA) return ticketsB - ticketsA;
+    const emailA = emailIdentidad(a.email) ? 1 : 0;
+    const emailB = emailIdentidad(b.email) ? 1 : 0;
+    if (emailB !== emailA) return emailB - emailA;
+    const slugA = a.id.startsWith("cli-") ? 1 : 0;
+    const slugB = b.id.startsWith("cli-") ? 1 : 0;
+    if (slugB !== slugA) return slugB - slugA;
+    return a.id.localeCompare(b.id);
+  })[0];
+}
+
+function buscarClientePorNombre(data: BaseCuentas, nombre: string) {
+  const clave = claveNombreCliente(nombre);
+  if (clave.length < 3 || clave === "cliente generico") return undefined;
+  const grupo = data.clientes.filter((c) => c.activo !== false && claveNombreCliente(c.nombre) === clave);
+  if (grupo.length === 0) return undefined;
+  return elegirClienteCanonico(grupo, data);
+}
+
+/**
+ * Une fichas con el mismo nombre cuando no hay emails reales distintos.
+ * Reasigna tickets, pagos, solicitudes y novedades al canónico.
+ */
+function fusionarClientesDuplicadosEnBase(data: BaseCuentas) {
+  const porNombre = new Map<string, ClienteFiado[]>();
+  for (const c of data.clientes) {
+    if (c.activo === false) continue;
+    const clave = claveNombreCliente(c.nombre);
+    if (clave.length < 3 || clave === "cliente generico") continue;
+    const lista = porNombre.get(clave) ?? [];
+    lista.push(c);
+    porNombre.set(clave, lista);
+  }
+  let cambios = 0;
+  for (const grupo of porNombre.values()) {
+    if (grupo.length < 2) continue;
+    const emailsReales = [
+      ...new Set(grupo.map((c) => emailIdentidad(c.email)).filter(Boolean)),
+    ];
+    if (emailsReales.length > 1) continue;
+    const canonico = elegirClienteCanonico(grupo, data);
+    if (!canonico) continue;
+    for (const dup of grupo) {
+      if (dup.id === canonico.id) continue;
+      for (const t of data.tickets) {
+        if (t.clienteId === dup.id) {
+          t.clienteId = canonico.id;
+          t.clienteNombre = canonico.nombre;
+        }
+      }
+      for (const p of data.pagos) {
+        if (p.clienteId === dup.id) p.clienteId = canonico.id;
+      }
+      for (const s of data.solicitudes) {
+        if (s.clienteId === dup.id) s.clienteId = canonico.id;
+      }
+      for (const n of data.novedades) {
+        if (n.clienteId === dup.id) n.clienteId = canonico.id;
+      }
+      if (!emailIdentidad(canonico.email) && emailIdentidad(dup.email)) {
+        canonico.email = dup.email;
+      }
+      if (!canonico.telefono?.trim() && dup.telefono?.trim()) {
+        canonico.telefono = dup.telefono;
+      }
+      dup.activo = false;
+      cambios += 1;
+    }
+    if (emailsReales[0] && !emailIdentidad(canonico.email)) {
+      canonico.email = emailsReales[0];
+    }
+  }
+  return cambios;
+}
+
 function siguienteNumero(data: BaseCuentas, prefijo: "WEB" | "T") {
   if (prefijo === "WEB") {
     const n = (data.ajustes.ultimoTicketWeb ?? 0) + 1;
@@ -194,11 +289,18 @@ export async function restaurarDeudasCajaRecientes() {
       : 0;
     const debe = Math.max(0, Math.round(venta.total) - pagado);
     if (debe <= 0) continue;
-    const clienteId = (ticket?.clienteId || venta.clienteId || `deuda-${numero}`).trim();
+    const nombreVenta = (venta.cliente || ticket?.clienteNombre || "Cliente").trim();
+    const porNombre = buscarClientePorNombre(data, nombreVenta);
+    const clienteIdExistente = (ticket?.clienteId || venta.clienteId || "").trim();
+    const clienteId =
+      porNombre?.id ||
+      (clienteIdExistente && data.clientes.some((c) => c.id === clienteIdExistente)
+        ? clienteIdExistente
+        : clienteIdExistente || `deuda-${numero}`);
     if (!data.clientes.some((c) => c.id === clienteId)) {
       data.clientes.push({
         id: clienteId,
-        nombre: venta.cliente || ticket?.clienteNombre || "Cliente",
+        nombre: nombreVenta,
         telefono: "",
         email: "",
         pinInicial: "",
@@ -243,8 +345,19 @@ export async function restaurarDeudasCajaRecientes() {
   return data;
 }
 
+export async function fusionarClientesDuplicadosPorNombre() {
+  const data = await leerBase();
+  const cambios = fusionarClientesDuplicadosEnBase(data);
+  if (cambios > 0 || !data.ajustes.clientesDuplicadosFusionadosEn) {
+    data.ajustes.clientesDuplicadosFusionadosEn = new Date().toISOString();
+    await guardarBase(data);
+  }
+  return { cambios, data };
+}
+
 export async function leerCuentas() {
   await restaurarDeudasCajaRecientes();
+  await fusionarClientesDuplicadosPorNombre();
   return sincronizarUsuariosCuenta();
 }
 
@@ -907,6 +1020,15 @@ export async function agregarClienteFiado(datos: {
   const nombre = datos.nombre.trim();
   if (nombre.length < 2) return { error: "Ingresá el nombre del cliente." as const };
   const data = await leerBase();
+  const existente = buscarClientePorNombre(data, nombre);
+  if (existente) {
+    if (datos.telefono.trim()) existente.telefono = datos.telefono.trim();
+    if (typeof datos.limiteAlmacen === "number") existente.limiteAlmacen = datos.limiteAlmacen;
+    if (typeof datos.limiteEfectivo === "number") existente.limiteEfectivo = datos.limiteEfectivo;
+    existente.activo = true;
+    await guardarBase(data);
+    return { ok: true as const, cliente: existente };
+  }
   const slug = nombre
     .toLowerCase()
     .normalize("NFD")
@@ -1094,9 +1216,7 @@ export async function abrirCuentaDeuda(datos: {
     if (porTel.length === 1) cliente = porTel[0];
   }
   if (!cliente && nombre.length > 2) {
-    const clave = nombre.toLowerCase();
-    const porNombre = data.clientes.filter((c) => c.nombre.trim().toLowerCase() === clave);
-    if (porNombre.length === 1) cliente = porNombre[0];
+    cliente = buscarClientePorNombre(data, nombre);
   }
   if (!cliente) {
     if (nombre.length < 2 || nombre.toLowerCase() === "cliente genérico") {

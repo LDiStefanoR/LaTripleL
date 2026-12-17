@@ -138,6 +138,8 @@ export type AjustesCuenta = {
   clientesArchivadosEn?: string;
   /** Deudas de caja de los últimos días, reconstruidas desde las ventas. */
   deudasCajaRestauradasEn?: string;
+  /** Clientes duplicados por nombre ya unidos en una sola ficha. */
+  clientesDuplicadosFusionadosEn?: string;
 };
 
 export type BaseCuentas = {

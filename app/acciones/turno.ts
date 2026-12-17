@@ -1,7 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { guardarConfigArqueo, leerArqueo, registrarArqueo, type ConteoBillete } from "@/lib/arqueo-caja";
+import {
+  estadoCajaActual,
+  guardarConfigArqueo,
+  leerArqueo,
+  registrarArqueo,
+  registrarCambioUsuario,
+  type ConteoBillete,
+} from "@/lib/arqueo-caja";
 import { registrarIncidencia } from "@/lib/incidencias";
 import { puedeCobrar } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
@@ -94,4 +101,51 @@ export async function leerTurnoCaja() {
   const sesion = await getSesion();
   if (!sesion || !puedeCobrar(sesion.rol)) return null;
   return leerArqueo();
+}
+
+/** Tras cambio de usuario: cierra la caja anterior y abre con el efectivo encontrado. */
+export async function continuarTrasCambioUsuario(form: FormData): Promise<EstadoTurno> {
+  const sesion = await getSesion();
+  if (!sesion || !puedeCobrar(sesion.rol)) return { error: "No podés continuar la caja." };
+  const usuarios = await listarUsuarios();
+  const actual = usuarios.find((u) => u.email === sesion.email);
+  if (!actual) return { error: "No encontramos tu usuario." };
+
+  const arqueo = await leerArqueo();
+  const estado = estadoCajaActual(arqueo.movimientos);
+  if (!estado.abierta || !estado.apertura) {
+    return { error: "No hay una caja abierta de otro usuario." };
+  }
+  if (estado.apertura.empleadoId === actual.id) {
+    return { error: "La caja ya está abierta a tu nombre." };
+  }
+
+  let conteo: ConteoBillete[] = [];
+  try {
+    conteo = JSON.parse(String(form.get("conteo") ?? "[]"));
+  } catch {
+    return { error: "El conteo no se pudo leer." };
+  }
+  const limpio = conteo
+    .map((item) => ({
+      valor: Math.round(Number(item.valor) || 0),
+      cantidad: Math.max(0, Math.round(Number(item.cantidad) || 0)),
+    }))
+    .filter((item) => item.valor > 0);
+
+  const anterior = {
+    id: estado.apertura.empleadoId,
+    nombre: estado.apertura.empleado,
+  };
+  const { apertura } = await registrarCambioUsuario({
+    anterior,
+    actual: { id: actual.id, nombre: actual.nombre },
+    conteo: limpio,
+    ventasContado: Math.round(Number(form.get("ventasContado") ?? 0) || 0),
+    ventasEmpleadoAnterior: Math.round(Number(form.get("ventasEmpleado") ?? 0) || 0),
+  });
+  revalidar();
+  return {
+    ok: `Se cerró la caja de ${anterior.nombre} y abriste con ${apertura.total.toLocaleString("es-AR")} (efectivo encontrado).`,
+  };
 }

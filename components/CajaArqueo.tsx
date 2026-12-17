@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { guardarArqueoCaja } from "@/app/acciones/turno";
+import { continuarTrasCambioUsuario, guardarArqueoCaja } from "@/app/acciones/turno";
 import { caja } from "@/components/caja-estilo";
 import { digitosMonto, formatoPesos, textoMonto } from "@/lib/format";
+import type { ArqueoCaja } from "@/lib/arqueo-caja";
 
 export function CajaArqueo({
   tipo,
@@ -14,6 +15,8 @@ export function CajaArqueo({
   ventasEmpleado,
   ventas = [],
   apertura,
+  modoCambioUsuario = false,
+  empleadoAnterior = "",
   onCerrar,
   onListo,
 }: {
@@ -28,6 +31,9 @@ export function CajaArqueo({
   ventasEmpleado: number;
   ventas?: { id: string; numero: number; cliente: string; total: number; formaPago: string }[];
   apertura: number;
+  /** Cierra al empleado anterior y abre con el efectivo encontrado. */
+  modoCambioUsuario?: boolean;
+  empleadoAnterior?: string;
   onCerrar: () => void;
   onListo: (texto: string) => void;
 }) {
@@ -38,22 +44,32 @@ export function CajaArqueo({
   const [error, setError] = useState("");
   const conteo = billetes.map((valor) => ({ valor, cantidad: Number(cantidades[valor] ?? "") || 0 }));
   const total = conteo.reduce((suma, item) => suma + item.valor * item.cantidad, 0);
-  const esperado = tipo === "cierre" ? apertura + ventasContado : 0;
+  const esperado = tipo === "cierre" && !modoCambioUsuario ? apertura + ventasContado : 0;
   const dejaNumero = Number(dejas) || 0;
   const extraccionNumero = Number(extraccionPost) || 0;
 
   function guardar() {
     const data = new FormData();
-    data.set("tipo", tipo);
     data.set("conteo", JSON.stringify(conteo));
     data.set("ventasContado", String(ventasContado));
     data.set("ventasEmpleado", String(ventasEmpleado));
-    if (tipo === "cierre") {
-      data.set("dejaEnCaja", String(dejaNumero || total));
-      data.set("extraccionPosterior", String(extraccionNumero));
-    }
     setError("");
     start(async () => {
+      if (modoCambioUsuario) {
+        const r = await continuarTrasCambioUsuario(data);
+        if (r?.error) {
+          setError(r.error);
+          return;
+        }
+        onListo(r?.ok || "Listo.");
+        onCerrar();
+        return;
+      }
+      data.set("tipo", tipo);
+      if (tipo === "cierre") {
+        data.set("dejaEnCaja", String(dejaNumero || total));
+        data.set("extraccionPosterior", String(extraccionNumero));
+      }
       const r = await guardarArqueoCaja(data);
       if (r?.error) {
         setError(r.error);
@@ -69,13 +85,25 @@ export function CajaArqueo({
       <div className={`${caja.popup} max-h-[88dvh] max-w-xl overflow-auto`}>
         <p className={caja.kicker}>Control de caja</p>
         <h2 className="font-display text-2xl font-bold">
-          {tipo === "apertura" ? "Apertura · contá los billetes" : "Cierre · arqueo del día"}
+          {modoCambioUsuario
+            ? "Cambio de usuario · efectivo encontrado"
+            : tipo === "apertura"
+              ? "Apertura · contá los billetes"
+              : "Cierre · arqueo del día"}
         </h2>
         <p className="mt-1 text-sm text-neutral-600">
-          {tipo === "apertura"
-            ? "Primera vez del turno: cargá cuántos billetes hay de cada valor. El total se calcula solo."
-            : "Contá el efectivo y comparalo con lo que debería haber según la apertura y las ventas de contado."}
+          {modoCambioUsuario
+            ? `La caja quedó abierta por ${empleadoAnterior || "otro usuario"}. Si continuás, se registra un cierre automático de ese turno y abrís vos con el efectivo que encontrás ahora.`
+            : tipo === "apertura"
+              ? "Primera vez del turno: cargá cuántos billetes hay de cada valor. El total se calcula solo."
+              : "Contá el efectivo y comparalo con lo que debería haber según la apertura y las ventas de contado."}
         </p>
+        {modoCambioUsuario && (
+          <p className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">
+            Advertencia: el sistema cierra la caja de {empleadoAnterior || "el usuario anterior"} y deja el registro
+            del efectivo que cargues acá.
+          </p>
+        )}
 
         <div className="mt-4 grid gap-2">
           {billetes.map((valor) => (
@@ -98,7 +126,7 @@ export function CajaArqueo({
           {tipo === "apertura" ? "Total con el que abrís la caja" : "Efectivo contado ahora"}
         </p>
 
-        {tipo === "cierre" && (
+        {tipo === "cierre" && !modoCambioUsuario && (
           <>
             <div className="mt-4 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm">
               <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">Reporte del día</p>
@@ -171,7 +199,7 @@ export function CajaArqueo({
           </>
         )}
 
-        {tipo === "cierre" && ventas.length > 0 && (
+        {tipo === "cierre" && !modoCambioUsuario && ventas.length > 0 && (
           <ul className="mt-3 max-h-40 overflow-auto rounded-xl border border-neutral-200 text-sm">
             {ventas.map((venta) => (
               <li key={venta.id} className="border-b border-neutral-100 px-3 py-2 last:border-0">
@@ -182,21 +210,127 @@ export function CajaArqueo({
         )}
 
         {error && <p className="mt-3 text-sm font-bold text-cape">{error}</p>}
-        <div className="mt-4 flex gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" disabled={pending} className={caja.primario} onClick={guardar}>
-            {pending ? "Guardando…" : tipo === "apertura" ? "Abrir caja" : "Cerrar caja"}
+            {pending
+              ? "Guardando…"
+              : modoCambioUsuario
+                ? "Continuar con este efectivo"
+                : tipo === "apertura"
+                  ? "Abrir caja"
+                  : "Cerrar caja"}
           </button>
-          {tipo === "cierre" && (
+          {(tipo === "cierre" || modoCambioUsuario) && (
             <button type="button" className={caja.boton} onClick={onCerrar}>
               Cancelar
             </button>
           )}
-          {tipo === "apertura" && (
+          {tipo === "apertura" && !modoCambioUsuario && (
             <p className="self-center text-xs text-neutral-500">Tenés que abrir la caja para vender.</p>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+export function HistorialArqueoCaja({
+  movimientos,
+  onVolver,
+  onAbrirCierre,
+}: {
+  movimientos: ArqueoCaja[];
+  onVolver: () => void;
+  onAbrirCierre?: () => void;
+}) {
+  const ordenados = [...movimientos].sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
+
+  function motivoTexto(m: ArqueoCaja) {
+    if (m.motivo === "cambio-usuario" || m.cierreAutomatico) return "Cierre por cambio de usuario";
+    if (m.motivo === "efectivo-encontrado") return "Apertura con efectivo encontrado";
+    return m.tipo === "apertura" ? "Apertura normal" : "Cierre normal";
+  }
+
+  return (
+    <section className="mx-auto max-w-4xl px-4 py-6">
+      <p className={caja.kicker}>Control de caja</p>
+      <h2 className="font-display text-3xl font-bold">Historial de aperturas y cierres</h2>
+      <p className="mt-2 text-sm text-neutral-600">
+        Acá ves qué pasó en cada turno: quién abrió o cerró, cuánto había, diferencias y cambios de usuario.
+      </p>
+      {onAbrirCierre && (
+        <button type="button" className={`${caja.primario} mt-4`} onClick={onAbrirCierre}>
+          Hacer cierre ahora
+        </button>
+      )}
+      <ul className="mt-4 space-y-3">
+        {ordenados.length === 0 && (
+          <li className="rounded-2xl border border-neutral-200 bg-white px-4 py-6 text-sm text-neutral-500">
+            Todavía no hay movimientos de caja.
+          </li>
+        )}
+        {ordenados.map((m) => (
+          <li key={m.id} className="rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="font-black">
+                  {m.tipo === "apertura" ? "Apertura" : "Cierre"} · {m.empleado}
+                </p>
+                <p className="text-xs font-semibold text-neutral-500">{motivoTexto(m)}</p>
+              </div>
+              <p className="text-xs text-neutral-400">{new Date(m.creadoEn).toLocaleString("es-AR")}</p>
+            </div>
+            <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+              <li>
+                Contado: <span className="font-bold">{formatoPesos(m.total)}</span>
+              </li>
+              {m.tipo === "cierre" && (
+                <>
+                  <li>
+                    Apertura: <span className="font-bold">{formatoPesos(m.apertura)}</span>
+                  </li>
+                  <li>
+                    Ventas contado: <span className="font-bold">{formatoPesos(m.ventasContado)}</span>
+                  </li>
+                  <li>
+                    Esperado: <span className="font-bold">{formatoPesos(m.esperado)}</span>
+                  </li>
+                  <li>
+                    Diferencia:{" "}
+                    <span className={`font-bold ${m.diferencia === 0 ? "text-emerald-700" : "text-cape"}`}>
+                      {formatoPesos(m.diferencia)}
+                    </span>
+                  </li>
+                  {typeof m.dejaEnCaja === "number" && (
+                    <li>
+                      Dejó en caja: <span className="font-bold">{formatoPesos(m.dejaEnCaja)}</span>
+                    </li>
+                  )}
+                </>
+              )}
+              {m.empleadoAnterior && (
+                <li className="sm:col-span-2">
+                  Turno anterior: <span className="font-bold">{m.empleadoAnterior}</span>
+                </li>
+              )}
+              {m.nota && <li className="sm:col-span-2 text-neutral-600">{m.nota}</li>}
+            </ul>
+            {m.conteo?.some((c) => c.cantidad > 0) && (
+              <p className="mt-2 text-xs text-neutral-500">
+                Billetes:{" "}
+                {m.conteo
+                  .filter((c) => c.cantidad > 0)
+                  .map((c) => `${c.cantidad}×${formatoPesos(c.valor)}`)
+                  .join(" · ")}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className={`${caja.boton} mt-6`} onClick={onVolver}>
+        Volver
+      </button>
+    </section>
   );
 }
 

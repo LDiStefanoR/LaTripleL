@@ -6,6 +6,8 @@ export const BILLETES_BASE = [100, 200, 500, 1000, 2000, 10000, 20000];
 
 export type ConteoBillete = { valor: number; cantidad: number };
 
+export type MotivoArqueo = "normal" | "cambio-usuario" | "efectivo-encontrado";
+
 export type ArqueoCaja = {
   id: string;
   tipo: "apertura" | "cierre";
@@ -21,6 +23,17 @@ export type ArqueoCaja = {
   diferencia: number;
   dejaEnCaja?: number;
   extraccionPosterior?: number;
+  motivo?: MotivoArqueo;
+  cierreAutomatico?: boolean;
+  empleadoAnteriorId?: string;
+  empleadoAnterior?: string;
+  nota?: string;
+};
+
+export type EstadoCaja = {
+  abierta: boolean;
+  apertura: ArqueoCaja | null;
+  ultimo: ArqueoCaja | null;
 };
 
 type ArchivoArqueo = {
@@ -62,6 +75,17 @@ export function efectivoEsperado(apertura: number, ventasContado: number) {
   return Math.max(0, Math.round(apertura) + Math.round(ventasContado));
 }
 
+/** Caja abierta si el último movimiento es una apertura (sin cierre posterior). */
+export function estadoCajaActual(movimientos: ArqueoCaja[]): EstadoCaja {
+  const ordenados = [...movimientos].sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
+  const ultimo = ordenados[0] ?? null;
+  if (!ultimo) return { abierta: false, apertura: null, ultimo: null };
+  if (ultimo.tipo === "apertura") {
+    return { abierta: true, apertura: ultimo, ultimo };
+  }
+  return { abierta: false, apertura: null, ultimo };
+}
+
 export async function registrarArqueo(datos: {
   tipo: "apertura" | "cierre";
   empleadoId: string;
@@ -71,14 +95,29 @@ export async function registrarArqueo(datos: {
   ventasEmpleado: number;
   dejaEnCaja?: number;
   extraccionPosterior?: number;
+  motivo?: MotivoArqueo;
+  cierreAutomatico?: boolean;
+  empleadoAnteriorId?: string;
+  empleadoAnterior?: string;
+  nota?: string;
+  /** Si se indica, usa esta apertura en vez de buscar la del empleado/día. */
+  aperturaForzada?: number;
 }) {
   const actual = await leerArqueo();
   const hoy = hoyArgentina();
   const total = totalConteo(datos.conteo);
+  const estado = estadoCajaActual(actual.movimientos);
   const apertura =
-    actual.movimientos.find(
-      (m) => m.tipo === "apertura" && m.empleadoId === datos.empleadoId && hoyArgentina(new Date(m.creadoEn)) === hoy,
-    )?.total ?? 0;
+    typeof datos.aperturaForzada === "number"
+      ? datos.aperturaForzada
+      : datos.tipo === "cierre" && estado.abierta && estado.apertura
+        ? estado.apertura.total
+        : actual.movimientos.find(
+            (m) =>
+              m.tipo === "apertura" &&
+              m.empleadoId === datos.empleadoId &&
+              hoyArgentina(new Date(m.creadoEn)) === hoy,
+          )?.total ?? 0;
   const esperado = datos.tipo === "cierre" ? efectivoEsperado(apertura, datos.ventasContado) : total;
   const movimiento: ArqueoCaja = {
     id: randomUUID(),
@@ -96,8 +135,55 @@ export async function registrarArqueo(datos: {
     dejaEnCaja: typeof datos.dejaEnCaja === "number" ? Math.max(0, Math.round(datos.dejaEnCaja)) : undefined,
     extraccionPosterior:
       typeof datos.extraccionPosterior === "number" ? Math.max(0, Math.round(datos.extraccionPosterior)) : undefined,
+    motivo: datos.motivo ?? "normal",
+    cierreAutomatico: datos.cierreAutomatico === true,
+    empleadoAnteriorId: datos.empleadoAnteriorId,
+    empleadoAnterior: datos.empleadoAnterior,
+    nota: datos.nota?.trim() || undefined,
   };
   actual.movimientos.unshift(movimiento);
-  await escribirJsonData("arqueo-caja.json", { ...actual, movimientos: actual.movimientos.slice(0, 200) });
+  await escribirJsonData("arqueo-caja.json", { ...actual, movimientos: actual.movimientos.slice(0, 400) });
   return movimiento;
+}
+
+/**
+ * Cierra el turno del empleado anterior (automático) y abre el del actual
+ * con el efectivo que encontró.
+ */
+export async function registrarCambioUsuario(datos: {
+  anterior: { id: string; nombre: string };
+  actual: { id: string; nombre: string };
+  conteo: ConteoBillete[];
+  ventasContado: number;
+  ventasEmpleadoAnterior: number;
+}) {
+  const total = totalConteo(datos.conteo);
+  const estado = estadoCajaActual((await leerArqueo()).movimientos);
+  const aperturaAnterior = estado.apertura?.total ?? 0;
+  const cierre = await registrarArqueo({
+    tipo: "cierre",
+    empleadoId: datos.anterior.id,
+    empleado: datos.anterior.nombre,
+    conteo: datos.conteo,
+    ventasContado: datos.ventasContado,
+    ventasEmpleado: datos.ventasEmpleadoAnterior,
+    dejaEnCaja: total,
+    aperturaForzada: aperturaAnterior,
+    motivo: "cambio-usuario",
+    cierreAutomatico: true,
+    nota: `Cierre automático por ingreso de ${datos.actual.nombre}. Efectivo encontrado: ${total}.`,
+  });
+  const apertura = await registrarArqueo({
+    tipo: "apertura",
+    empleadoId: datos.actual.id,
+    empleado: datos.actual.nombre,
+    conteo: datos.conteo,
+    ventasContado: 0,
+    ventasEmpleado: 0,
+    motivo: "efectivo-encontrado",
+    empleadoAnteriorId: datos.anterior.id,
+    empleadoAnterior: datos.anterior.nombre,
+    nota: `Apertura con el efectivo encontrado tras el turno de ${datos.anterior.nombre}.`,
+  });
+  return { cierre, apertura };
 }
