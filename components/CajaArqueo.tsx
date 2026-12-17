@@ -220,13 +220,11 @@ export function CajaArqueo({
                   ? "Abrir caja"
                   : "Cerrar caja"}
           </button>
-          {(tipo === "cierre" || modoCambioUsuario) && (
-            <button type="button" className={caja.boton} onClick={onCerrar}>
-              Cancelar
-            </button>
-          )}
+          <button type="button" className={caja.boton} onClick={onCerrar}>
+            {tipo === "apertura" ? "Volver al menú" : "Cancelar"}
+          </button>
           {tipo === "apertura" && !modoCambioUsuario && (
-            <p className="self-center text-xs text-neutral-500">Tenés que abrir la caja para vender.</p>
+            <p className="self-center text-xs text-neutral-500">Para vender sí hace falta abrir la caja.</p>
           )}
         </div>
       </div>

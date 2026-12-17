@@ -286,15 +286,7 @@ export function CajaPanel({
 
   function terminarVenta() {
     if (lineas.length === 0 || pending) return;
-    if ((arqueo.exigir || debeControlCaja) && !cajaAbiertaPorMi) {
-      setTurno("apertura");
-      setMensaje({
-        error: cajaAbiertaPorOtro
-          ? `La caja quedó abierta por ${empleadoCajaAbierta}. Continuá el cambio de usuario antes de vender.`
-          : "Primero abrí la caja y contá los billetes.",
-      });
-      return;
-    }
+    if (pedirAperturaSiFalta()) return;
     setBuscarProductos(false);
     setComprobante(null);
     setMensaje(null);
@@ -415,19 +407,13 @@ export function CajaPanel({
   const ultima = ventasOk[0] ?? null;
 
   useEffect(() => {
-    if (!debeControlCaja) return;
-    if (cajaAbiertaPorOtro) {
-      setCambioUsuarioPendiente(true);
-      setTurno("apertura");
-      return;
-    }
-    if (cajaAbiertaPorMi) {
+    if (!debeControlCaja) {
       setCambioUsuarioPendiente(false);
       return;
     }
-    setCambioUsuarioPendiente(false);
-    setTurno("apertura");
-  }, [debeControlCaja, cajaAbiertaPorMi, cajaAbiertaPorOtro]);
+    // En el menú no forzamos el popup: solo marcamos si quedó abierta por otro.
+    setCambioUsuarioPendiente(cajaAbiertaPorOtro);
+  }, [debeControlCaja, cajaAbiertaPorOtro]);
 
   function agregar(id: string) {
     const p = porId.get(id);
@@ -734,6 +720,18 @@ export function CajaPanel({
     }
   }
 
+  function pedirAperturaSiFalta() {
+    if (!(arqueo.exigir || debeControlCaja) || cajaAbiertaPorMi) return false;
+    setCambioUsuarioPendiente(cajaAbiertaPorOtro);
+    setTurno("apertura");
+    setMensaje({
+      error: cajaAbiertaPorOtro
+        ? `La caja quedó abierta por ${empleadoCajaAbierta}. Contá el efectivo encontrado para vender.`
+        : "Para entrar a caja tenés que contar los billetes y abrir el turno.",
+    });
+    return true;
+  }
+
   function abrirVenta(nueva: boolean) {
     if (nueva) {
       setLineas([]);
@@ -742,12 +740,11 @@ export function CajaPanel({
       setClienteVenta(null);
       setComprobante(null);
       setCartel(null);
-      setMensaje(null);
-      setVista("venta");
-      return;
     }
     setMensaje(null);
     setVista("venta");
+    // Obligatorio al entrar a vender; en el menú se puede trabajar sin abrir.
+    pedirAperturaSiFalta();
   }
 
   function guardarRetiro() {
@@ -1397,8 +1394,12 @@ export function CajaPanel({
             formaPago: v.formaPago,
           }))}
           onCerrar={() => {
-            if (turno === "apertura" && debeControlCaja && !cajaAbiertaPorMi && !cambioUsuarioPendiente) return;
             setTurno(null);
+            // Si canceló la apertura obligatoria, vuelve al menú (ahí no es obligatorio).
+            if (turno === "apertura" && !cajaAbiertaPorMi && vista === "venta") {
+              setVista("inicio");
+              setMensaje(null);
+            }
           }}
           onListo={(texto) => {
             setCambioUsuarioPendiente(false);
