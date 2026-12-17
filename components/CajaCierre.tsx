@@ -329,15 +329,20 @@ export function CajaCierre({
             <p className="text-sm text-neutral-600">Se elige en la caja, con F6. Acá no se cambia.</p>
             {deudaCliente && deudaCliente.debe > 0 && (
               <div className="mt-3 rounded border border-red-400 bg-red-50 px-3 py-2 text-sm">
-                <p className="font-black text-red-900">Deuda pendiente {formatoPesos(deudaCliente.debe)}</p>
+                <p className="font-black text-red-900">
+                  Deuda pendiente {formatoPesos(deudaCliente.debe + (deudaCliente.interes || 0))}
+                </p>
                 <ul className="mt-1 space-y-1">
                   {deudaCliente.tickets.map((t) => (
-                    <li key={`${t.numero}-${t.fecha}-${t.debe}`} className="flex justify-between gap-3">
+                    <li key={`${t.id || t.numero}-${t.fecha}-${t.debe}`} className="flex justify-between gap-3">
                       <span>{t.numero ? `Factura ${t.numero}` : "Ticket"} · {t.fecha}</span>
                       <span className="font-bold">{formatoPesos(t.debe)}</span>
                     </li>
                   ))}
                 </ul>
+                <p className="mt-2 text-xs text-red-800">
+                  Para cobrar o imputar un importe, volvé a la venta (F6) y usá Cobrar / imputar sobre este cliente.
+                </p>
               </div>
             )}
           </div>

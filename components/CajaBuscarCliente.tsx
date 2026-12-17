@@ -6,8 +6,10 @@ import { caja } from "@/components/caja-estilo";
 import { CajaClienteForm } from "@/components/CajaClienteForm";
 import { CajaFichaCliente } from "@/components/CajaFichaCliente";
 import type { CompraCaja, DeudaCaja, PersonaCaja } from "@/components/CajaDeposito";
+import { PopupCobroRapidoDeuda } from "@/components/CajaDeudasPanel";
 import { formatoPesos } from "@/lib/format";
 import { nombreVisible } from "@/lib/venta-texto";
+import { useRouter } from "next/navigation";
 
 function deudaDe(persona: PersonaCaja, deudas: DeudaCaja[]) {
   const porId = deudas.find((d) => d.clienteId && d.clienteId === persona.id);
@@ -247,6 +249,7 @@ export function CajaBuscarCliente({
   plazoGeneral,
   onElegir,
   onAbrirDeudas,
+  puedeCobrarDeudas = false,
   autoFocus = false,
 }: {
   personas: PersonaCaja[];
@@ -260,15 +263,18 @@ export function CajaBuscarCliente({
   moraCuenta?: number[];
   plazoGeneral?: number;
   onElegir: (persona: PersonaCaja | null) => void;
-  onAbrirDeudas?: () => void;
+  onAbrirDeudas?: (clienteId?: string) => void;
+  puedeCobrarDeudas?: boolean;
   autoFocus?: boolean;
 }) {
+  const router = useRouter();
   const actual = elegido ?? cliente;
   const [codigo, setCodigo] = useState(actual?.codigo ?? "");
   const [popup, setPopup] = useState(false);
   const [alta, setAlta] = useState(false);
   const [ficha, setFicha] = useState<PersonaCaja | null>(null);
   const [verDeuda, setVerDeuda] = useState(false);
+  const [cobrarAbierto, setCobrarAbierto] = useState(false);
   const [aviso, setAviso] = useState("");
   const [pending, start] = useTransition();
   const codigoRef = useRef<HTMLInputElement>(null);
@@ -446,32 +452,44 @@ export function CajaBuscarCliente({
         </p>
       )}
       {deuda && deuda.debe > 0 && (
-        <div className="mt-2 rounded border border-red-400 bg-red-50 px-3 py-2 text-sm">
+        <div className="mt-2 rounded-2xl border border-red-400 bg-red-50 px-3 py-3 text-sm">
           <p className="font-black text-red-900">
-            {nombreVisible(actual!)} tiene deuda pendiente de {formatoPesos(deuda.debe)}.
+            Deuda actual: {formatoPesos(deuda.debe + (deuda.interes || 0))}
+          </p>
+          <p className="text-xs text-red-800">
+            {deuda.tickets.length} comprobante{deuda.tickets.length === 1 ? "" : "s"} en cuenta
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
+            {puedeCobrarDeudas && deuda.clienteId && (
+              <button
+                type="button"
+                onClick={() => setCobrarAbierto(true)}
+                className="rounded-xl bg-movipack px-3 py-1.5 text-xs font-black text-white"
+              >
+                Cobrar / imputar
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setVerDeuda((v) => !v)}
-              className="rounded border border-neutral-800 bg-white px-3 py-1.5 text-xs font-black"
+              className="rounded-xl border border-neutral-800 bg-white px-3 py-1.5 text-xs font-black"
             >
-              {verDeuda ? "Ocultar deudas" : "Ver deudas"}
+              {verDeuda ? "Ocultar" : "Ver comprobantes"}
             </button>
-            {esAdmin && onAbrirDeudas && (
+            {onAbrirDeudas && (
               <button
                 type="button"
-                onClick={onAbrirDeudas}
-                className="rounded border border-neutral-800 bg-white px-3 py-1.5 text-xs font-black"
+                onClick={() => onAbrirDeudas(deuda.clienteId)}
+                className="rounded-xl border border-neutral-800 bg-white px-3 py-1.5 text-xs font-black"
               >
-                Abrir deudas
+                Panel deudas
               </button>
             )}
           </div>
           {verDeuda && (
             <ul className="mt-2 space-y-1">
               {deuda.tickets.map((t) => (
-                <li key={`${t.numero}-${t.fecha}-${t.debe}`} className="flex justify-between gap-3 font-semibold">
+                <li key={`${t.id || t.numero}-${t.fecha}-${t.debe}`} className="flex justify-between gap-3 font-semibold">
                   <span>
                     {t.numero ? `Factura ${t.numero}` : "Ticket"} · {t.fecha}
                     {t.descripcion ? ` · ${t.descripcion}` : ""}
@@ -482,6 +500,19 @@ export function CajaBuscarCliente({
             </ul>
           )}
         </div>
+      )}
+
+      {cobrarAbierto && deuda && deuda.clienteId && (
+        <PopupCobroRapidoDeuda
+          deuda={deuda}
+          clienteId={deuda.clienteId}
+          onCerrar={() => setCobrarAbierto(false)}
+          onOk={(mensaje) => {
+            setCobrarAbierto(false);
+            setAviso(mensaje);
+            router.refresh();
+          }}
+        />
       )}
 
       {popup ? (

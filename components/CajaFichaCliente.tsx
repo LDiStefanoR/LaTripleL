@@ -2,11 +2,11 @@
 
 import { useState, useTransition } from "react";
 import { actualizarClienteCaja } from "@/app/acciones/deposito";
-import { adminPagoParcial } from "@/app/acciones/cuenta-admin";
 import { CondicionesCliente } from "@/components/CamposCredito";
 import { caja } from "@/components/caja-estilo";
+import { PopupCobroRapidoDeuda } from "@/components/CajaDeudasPanel";
 import type { CompraCaja, DeudaCaja, PersonaCaja } from "@/components/CajaDeposito";
-import { digitosMonto, formatoPesos, textoMonto } from "@/lib/format";
+import { formatoPesos } from "@/lib/format";
 import {
   cuotasHabilitadasDe,
   interesModoDe,
@@ -243,7 +243,7 @@ export function CajaFichaCliente({
       </ul>
 
       {cobrarAbierto && deuda && deuda.clienteId && (
-        <PopupCobroDeuda
+        <PopupCobroRapidoDeuda
           deuda={deuda}
           clienteId={deuda.clienteId}
           onCerrar={() => setCobrarAbierto(false)}
@@ -255,93 +255,6 @@ export function CajaFichaCliente({
         />
       )}
     </section>
-  );
-}
-
-function PopupCobroDeuda({
-  deuda,
-  clienteId,
-  onCerrar,
-  onOk,
-}: {
-  deuda: DeudaCaja;
-  clienteId: string;
-  onCerrar: () => void;
-  onOk: (mensaje: string) => void;
-}) {
-  const [monto, setMonto] = useState(String(deuda.debe));
-  const [ticketId, setTicketId] = useState("");
-  const [nota, setNota] = useState("");
-  const [error, setError] = useState("");
-  const [pending, start] = useTransition();
-  const total = deuda.debe + (deuda.interes || 0);
-
-  return (
-    <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/50 p-4 pt-16">
-      <div className={`${caja.popup} max-w-md`}>
-        <p className={caja.kicker}>Cobro rápido</p>
-        <h3 className="font-display text-2xl font-bold">Cobrar deuda</h3>
-        <p className="mt-1 text-sm text-neutral-600">
-          {deuda.nombre} debe {formatoPesos(total)}. Queda registrado en el historial del cliente.
-        </p>
-        {deuda.tickets.length > 0 && (
-          <label className="mt-3 block text-sm font-bold">
-            Comprobante (opcional)
-            <select value={ticketId} onChange={(e) => setTicketId(e.target.value)} className={`${CAMPO} mt-1`}>
-              <option value="">Imputar al más viejo</option>
-              {deuda.tickets.map((t) => (
-                <option key={t.id || t.numero} value={t.id || ""}>
-                  {t.numero || "Sin nro"} · {formatoPesos(t.debe)} · {t.fecha}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="mt-3 block text-sm font-bold">
-          Monto a cobrar
-          <input
-            inputMode="numeric"
-            value={textoMonto(monto)}
-            onChange={(e) => setMonto(digitosMonto(e.target.value))}
-            className={`${CAMPO} mt-1`}
-          />
-        </label>
-        <label className="mt-3 block text-sm font-bold">
-          Nota
-          <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Efectivo / transferencia…" className={`${CAMPO} mt-1`} />
-        </label>
-        {error && <p className={`${caja.avisoErrorPlano} mt-3`}>{error}</p>}
-        <div className="mt-4 flex gap-2">
-          <button
-            type="button"
-            disabled={pending}
-            className={caja.primario}
-            onClick={() => {
-              const data = new FormData();
-              data.set("clienteId", clienteId);
-              if (ticketId) data.set("ticketId", ticketId);
-              data.set("monto", monto);
-              data.set("nota", nota || "Cobro en caja");
-              data.set("medio", "caja");
-              setError("");
-              start(async () => {
-                const r = await adminPagoParcial(data);
-                if (r?.error) {
-                  setError(r.error);
-                  return;
-                }
-                onOk(r?.ok || "Cobro registrado.");
-              });
-            }}
-          >
-            {pending ? "Cobrando…" : "Cobrar"}
-          </button>
-          <button type="button" className={caja.boton} onClick={onCerrar}>
-            Cancelar
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 

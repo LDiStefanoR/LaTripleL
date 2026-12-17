@@ -48,8 +48,7 @@ import {
   type DeudaCaja,
   type PersonaCaja,
 } from "@/components/CajaDeposito";
-import { AdminClienteActividad } from "@/components/AdminClienteActividad";
-import { AdminCuentasLista } from "@/components/AdminCuentasLista";
+import { CajaDeudasPanel, PopupCobroRapidoDeuda } from "@/components/CajaDeudasPanel";
 import { CajaBuscarCliente } from "@/components/CajaBuscarCliente";
 import { CajaUltimasVentas } from "@/components/CajaUltimasVentas";
 import { AdminAlarma } from "@/components/AdminAlarma";
@@ -131,8 +130,8 @@ export function CajaPanel({
   ajustePorSeccion,
   mediosPago,
   fichas,
-  novedades,
-  solicitudes,
+  novedades: _novedades,
+  solicitudes: _solicitudes,
   alertasIniciales,
   retiros,
   pagosListado,
@@ -243,6 +242,7 @@ export function CajaPanel({
   const [turno, setTurno] = useState<"apertura" | "cierre" | null>(null);
   const [ultimasModo, setUltimasModo] = useState<null | "devolucion" | "reimprimir">(null);
   const [deudaAbierta, setDeudaAbierta] = useState<string | null>(null);
+  const [cobroRapido, setCobroRapido] = useState<DeudaCaja | null>(null);
   const panelDeudas = useRef<HTMLDivElement>(null);
   const [pending, start] = useTransition();
   const alcanceCaja = franquiciaId || "central";
@@ -959,8 +959,9 @@ export function CajaPanel({
               moraCredito={moraCredito}
               moraCuenta={moraCuenta}
               plazoGeneral={plazoCuenta}
-              onAbrirDeudas={() => {
-                setDeudaAbierta(null);
+              puedeCobrarDeudas={puedeCobrarDeudasAhora}
+              onAbrirDeudas={(clienteId) => {
+                setDeudaAbierta(clienteId ?? null);
                 setVista("deudas");
               }}
               onElegir={(persona) => {
@@ -1228,6 +1229,41 @@ export function CajaPanel({
               Cliente: <span className="text-foreground">{clienteVenta ? nombreVisible(clienteVenta) : cliente}</span>
               {descuentoVenta > 0 ? ` · descuento ${descuentoVenta}%` : ""}
             </p>
+            {(() => {
+              if (!clienteVenta) return null;
+              const d =
+                deudas.find((x) => x.clienteId && x.clienteId === clienteVenta.id) ??
+                deudas.find((x) => x.email.trim().toLowerCase() === clienteVenta.email.trim().toLowerCase());
+              if (!d || d.debe <= 0) return null;
+              return (
+                <div className="mx-4 mt-2 shrink-0 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs">
+                  <p className="font-black text-red-900">Deuda {formatoPesos(d.debe + (d.interes || 0))}</p>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {puedeCobrarDeudasAhora && d.clienteId && (
+                      <button
+                        type="button"
+                        className="font-bold text-movipack underline"
+                        onClick={() => setCobroRapido(d)}
+                      >
+                        Cobrar / imputar
+                      </button>
+                    )}
+                    {puedeCobrarDeudasAhora && (
+                      <button
+                        type="button"
+                        className="font-bold text-neutral-700 underline"
+                        onClick={() => {
+                          setDeudaAbierta(d.clienteId ?? null);
+                          setVista("deudas");
+                        }}
+                      >
+                        Ver panel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="m-3 shrink-0 space-y-2 rounded-2xl bg-confetti/20 px-3 py-3 text-center">
               <p className={caja.kicker}>Última venta</p>
@@ -1323,6 +1359,19 @@ export function CajaPanel({
           }))}
           onCerrar={() => setTurno(null)}
           onListo={(texto) => {
+            setMensaje({ ok: texto });
+            router.refresh();
+          }}
+        />
+      )}
+
+      {cobroRapido && cobroRapido.clienteId && (
+        <PopupCobroRapidoDeuda
+          deuda={cobroRapido}
+          clienteId={cobroRapido.clienteId}
+          onCerrar={() => setCobroRapido(null)}
+          onOk={(texto) => {
+            setCobroRapido(null);
             setMensaje({ ok: texto });
             router.refresh();
           }}
@@ -1743,37 +1792,17 @@ export function CajaPanel({
       )}
 
       {vista === "deudas" && (
-        <section className="flex h-full min-h-0 flex-col">
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-200 bg-white px-4 py-3">
-            <div>
-              <h2 className="font-display text-2xl font-bold leading-none">Deudas</h2>
-              <p className="mt-1 text-xs font-semibold text-neutral-500">
-                Verde al día · amarillo primer recargo · rojo en mora
-              </p>
-            </div>
-            <button type="button" className={caja.boton} onClick={() => setVista("inicio")}>
-              Menú
-            </button>
-          </div>
-          <div ref={panelDeudas} className="min-h-0 flex-1 overflow-auto px-4 py-3">
-            {deudaAbierta && fichas.find((f) => f.cliente.id === deudaAbierta) ? (
-              <AdminClienteActividad
-                resumen={fichas.find((f) => f.cliente.id === deudaAbierta)!}
-                moraCredito={moraCredito}
-                moraCuenta={moraCuenta}
-                onVolver={() => setDeudaAbierta(null)}
-              />
-            ) : (
-              <AdminCuentasLista
-                resumenes={fichas}
-                novedades={novedades}
-                solicitudes={solicitudes}
-                onAbrir={setDeudaAbierta}
-                compacto
-              />
-            )}
-          </div>
-        </section>
+        <div ref={panelDeudas} className="min-h-0 flex-1 overflow-auto px-4 py-3">
+          <CajaDeudasPanel
+            resumenes={fichas}
+            puedeCobrar={puedeCobrarDeudasAhora}
+            clienteInicialId={deudaAbierta}
+            onVolver={() => {
+              setDeudaAbierta(null);
+              setVista("inicio");
+            }}
+          />
+        </div>
       )}
         </div>
       )}
@@ -2072,6 +2101,7 @@ function MenuCaja({
   const puede = (permiso: PermisoCaja) => permisos.includes(permiso);
   if (rol === "operador") {
     return (
+      <div className="min-h-full w-full bg-blue-600">
       <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
         <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
           <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Operador central</p>
@@ -2096,6 +2126,7 @@ function MenuCaja({
           {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Franquiciadas" detalle="Alta, datos y activar o pausar. Sin sus empleados" onClick={onFranquicias} />}
           {onPedidosFranquicia && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicias" detalle="Llegan sin proveedor. Vos comprás y ponés el costo" onClick={onPedidosFranquicia} />}
         </div>
+      </div>
       </div>
     );
   }
