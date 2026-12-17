@@ -448,6 +448,7 @@ export function AdminImagesForm({
             <table className="w-full text-left text-sm">
               <thead className="sticky top-0 bg-neutral-100 text-xs">
                 <tr>
+                  <th className="px-2 py-1 font-black">Foto</th>
                   <th className="px-2 py-1 font-black">Código</th>
                   <th className="px-2 py-1 font-black">Nombre</th>
                   <th className="px-2 py-1 text-right font-black">Precio</th>
@@ -458,6 +459,7 @@ export function AdminImagesForm({
               <tbody>
                 {listado.map((producto) => {
                   const activo = producto.id === borrador.id;
+                  const foto = producto.imagen?.trim();
                   return (
                     <tr
                       key={producto.id}
@@ -465,6 +467,16 @@ export function AdminImagesForm({
                       onClick={() => elegir(producto)}
                       className={`${caja.fila} ${activo ? caja.filaActiva : ""}`}
                     >
+                      <td className="px-2 py-1">
+                        <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50">
+                          {foto ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={foto} alt="" className="h-full w-full object-cover" />
+                          ) : (
+                            <span className="text-[9px] font-bold text-neutral-400">—</span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-2 py-1 font-semibold">{producto.codigo}</td>
                       <td className="max-w-48 truncate px-2 py-1">{producto.nombre}</td>
                       <td className="px-2 py-1 text-right font-semibold">

@@ -200,19 +200,33 @@ function unidadesVendidas(ventas: VentaListado[], filtro: FiltroListado) {
   return mapa;
 }
 
+/** Stock numérico seguro (incluye negativos; descarta NaN/Infinity). */
+function stockSeguro(valor: number | null | undefined): number | null {
+  if (valor == null) return null;
+  const n = Number(valor);
+  return Number.isFinite(n) ? n : null;
+}
+
+function montoSeguro(valor: number | null | undefined): number {
+  const n = Number(valor);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function filaProducto(
   producto: ProductoListado,
   etiqueta: Record<string, string>,
   extra: string[] = [],
 ) {
+  const stock = stockSeguro(producto.stock);
+  const minimo = stockSeguro(producto.stockMinimo);
   return [
     producto.codigo,
     nombreVitrina(producto.nombre),
     etiqueta[producto.seccion] ?? producto.seccion,
-    producto.stock == null ? "Sin control" : String(producto.stock),
-    producto.stockMinimo == null ? "—" : String(producto.stockMinimo),
-    producto.costo == null ? "—" : formatoPesos(producto.costo),
-    formatoPesos(producto.precio),
+    stock == null ? "Sin control" : String(stock),
+    minimo == null ? "—" : String(minimo),
+    producto.costo == null || !Number.isFinite(Number(producto.costo)) ? "—" : formatoPesos(montoSeguro(producto.costo)),
+    formatoPesos(montoSeguro(producto.precio)),
     ...extra,
   ];
 }
@@ -235,29 +249,45 @@ export function armarListado(
 ): TablaListado {
   const q = filtro.q ?? "";
   if (tipo === "valor-stock") {
-    const lista = datos.productos.filter(
-      (p) =>
-        !esPrestamoEfectivo(p) &&
-        typeof p.stock === "number" &&
-        p.stock !== 0 &&
-        coincide(q, [p.codigo, p.nombre]),
-    );
+    // Se listan stocks reales (también negativos: billetes -59, pilas -4).
+    // La valuación de cada fila y del total solo usa stock > 0; los negativos no restan capital.
+    const lista = datos.productos.filter((p) => {
+      if (esPrestamoEfectivo(p)) return false;
+      const stock = stockSeguro(p.stock);
+      if (stock == null || stock === 0) return false;
+      return coincide(q, [p.codigo, p.nombre]);
+    });
     const filas = lista.map((p) => {
-      const stock = p.stock ?? 0;
-      const costo = p.costo == null ? null : p.costo * stock;
+      const stock = stockSeguro(p.stock) ?? 0;
+      const costoUnit = p.costo == null || !Number.isFinite(Number(p.costo)) ? null : montoSeguro(p.costo);
+      const precio = montoSeguro(p.precio);
+      const valua = stock > 0;
+      const costoEnStock = valua && costoUnit != null ? costoUnit * stock : null;
+      const ventaEnStock = valua ? precio * stock : null;
       return [
         p.codigo,
         nombreVitrina(p.nombre),
         String(stock),
-        p.costo == null ? "Sin costo" : formatoPesos(p.costo),
-        costo == null ? "—" : formatoPesos(costo),
-        formatoPesos(p.precio),
-        formatoPesos(p.precio * stock),
+        costoUnit == null ? "Sin costo" : formatoPesos(costoUnit),
+        costoEnStock == null ? (stock < 0 ? "Sin valuación" : "—") : formatoPesos(costoEnStock),
+        formatoPesos(precio),
+        ventaEnStock == null ? (stock < 0 ? "Sin valuación" : "—") : formatoPesos(ventaEnStock),
       ];
     });
-    const costoTotal = lista.reduce((suma, p) => suma + (p.costo == null ? 0 : p.costo * (p.stock ?? 0)), 0);
-    const ventaTotal = lista.reduce((suma, p) => suma + p.precio * (p.stock ?? 0), 0);
-    if (filas.length > 0) filas.push(["", "Total", "", "", formatoPesos(costoTotal), "", formatoPesos(ventaTotal)]);
+    const costoTotal = lista.reduce((suma, p) => {
+      const stock = stockSeguro(p.stock) ?? 0;
+      if (stock <= 0) return suma;
+      if (p.costo == null || !Number.isFinite(Number(p.costo))) return suma;
+      return suma + montoSeguro(p.costo) * stock;
+    }, 0);
+    const ventaTotal = lista.reduce((suma, p) => {
+      const stock = stockSeguro(p.stock) ?? 0;
+      if (stock <= 0) return suma;
+      return suma + montoSeguro(p.precio) * stock;
+    }, 0);
+    if (filas.length > 0) {
+      filas.push(["", "Total valuado (solo stock > 0)", "", "", formatoPesos(costoTotal), "", formatoPesos(ventaTotal)]);
+    }
     return {
       titulo: TITULOS[tipo],
       columnas: ["Código", "Producto", "Stock", "Costo", "Costo en stock", "Precio", "Venta en stock"],
@@ -413,10 +443,12 @@ export function armarListado(
 
   if (tipo === "stock-actual" || tipo === "stock-minimo" || tipo === "sin-stock") {
     const lista = productos.filter((p) => {
+      const stock = stockSeguro(p.stock);
+      const minimo = stockSeguro(p.stockMinimo);
       if (tipo === "stock-minimo") {
-        return p.stock != null && p.stockMinimo != null && p.stock <= p.stockMinimo;
+        return stock != null && minimo != null && stock <= minimo;
       }
-      if (tipo === "sin-stock") return p.stock === 0;
+      if (tipo === "sin-stock") return stock === 0;
       return true;
     });
     const filas = lista.map((p) => filaProducto(p, datos.etiqueta));
@@ -424,9 +456,13 @@ export function armarListado(
       let costoVal = 0;
       let ventaVal = 0;
       for (const p of lista) {
-        if (typeof p.stock !== "number" || p.stock <= 0) continue;
-        if (p.costo != null) costoVal += p.costo * p.stock;
-        ventaVal += p.precio * p.stock;
+        const stock = stockSeguro(p.stock);
+        // Negativos (billetes -59, pilas -4, etc.) se ven en la lista pero no valuán.
+        if (stock == null || stock <= 0) continue;
+        if (p.costo != null && Number.isFinite(Number(p.costo))) {
+          costoVal += montoSeguro(p.costo) * stock;
+        }
+        ventaVal += montoSeguro(p.precio) * stock;
       }
       filas.push(["", "Valoración de stock a costo", "", "", "", formatoPesos(costoVal), ""]);
       filas.push(["", "Valoración de stock a precio de venta", "", "", "", "", formatoPesos(ventaVal)]);

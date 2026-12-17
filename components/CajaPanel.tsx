@@ -281,11 +281,13 @@ export function CajaPanel({
     return () => window.clearInterval(id);
   }, []);
 
+  const debeControlCaja = rol !== "operador" && rol !== "admin";
+
   function terminarVenta() {
     if (lineas.length === 0 || pending) return;
-    if (arqueo.exigir && !cajaAbiertaHoy) {
+    if ((arqueo.exigir || debeControlCaja) && !cajaAbiertaHoy) {
       setTurno("apertura");
-      setMensaje({ error: "Primero abrí la caja y contá el efectivo." });
+      setMensaje({ error: "Primero abrí la caja y contá los billetes." });
       return;
     }
     setBuscarProductos(false);
@@ -397,9 +399,21 @@ export function CajaPanel({
     if (medio) return Boolean(medio.efectivo) && !medio.electronico && !medio.mixto;
     return !/deuda|mixto|electr|transfer|tarjeta|qr|mercado/i.test(forma);
   };
-  const contadoEmpleado = ventasEmpleadoHoy.filter((v) => esContado(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
   const totalEmpleado = ventasEmpleadoHoy.reduce((suma, v) => suma + v.total, 0);
+  const esTransferencia = (forma: string) => {
+    if (esContado(forma)) return false;
+    if (/deuda/i.test(forma)) return false;
+    return true;
+  };
+  const contadoDia = ventasOk.filter((v) => esContado(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
+  const transferenciaDia = ventasOk.filter((v) => esTransferencia(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
   const ultima = ventasOk[0] ?? null;
+
+  useEffect(() => {
+    if (!debeControlCaja) return;
+    if (cajaAbiertaHoy) return;
+    setTurno("apertura");
+  }, [debeControlCaja, cajaAbiertaHoy]);
 
   function agregar(id: string) {
     const p = porId.get(id);
@@ -1346,18 +1360,23 @@ export function CajaPanel({
       {turno && (
         <CajaArqueo
           tipo={turno}
-          billetes={arqueo.billetes}
-          ventasContado={contadoEmpleado}
+          billetes={arqueo.billetes.length > 0 ? arqueo.billetes : [100, 200, 500, 1000, 2000, 10000, 20000]}
+          ventasContado={contadoDia}
+          ventasTransferencia={transferenciaDia}
+          ventasTotales={totalDia}
           ventasEmpleado={totalEmpleado}
           apertura={aperturaHoy}
-          ventas={ventasEmpleadoHoy.map((v) => ({
+          ventas={ventasOk.map((v) => ({
             id: v.id,
             numero: v.numero,
             cliente: v.cliente,
             total: v.total,
             formaPago: v.formaPago,
           }))}
-          onCerrar={() => setTurno(null)}
+          onCerrar={() => {
+            if (turno === "apertura" && debeControlCaja && !cajaAbiertaHoy) return;
+            setTurno(null);
+          }}
           onListo={(texto) => {
             setMensaje({ ok: texto });
             router.refresh();
@@ -2101,32 +2120,38 @@ function MenuCaja({
   const puede = (permiso: PermisoCaja) => permisos.includes(permiso);
   if (rol === "operador") {
     return (
-      <div className="min-h-full w-full bg-blue-600">
-      <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
-        <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
-          <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Operador central</p>
-          <p className="mt-2 font-display text-4xl font-bold italic leading-none">{BRAND_NAME}</p>
-          <p className="mt-3 text-sm text-white/80">Garay 1005</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {onProveedores && <TarjetaAccion icono={<IconoPedido />} titulo="Proveedores" detalle="Catálogo real de proveedores" onClick={onProveedores} />}
-          {onCompras && <TarjetaAccion icono={<IconoStock />} titulo="Compras" detalle="Pedidos de compra por proveedor" onClick={onCompras} />}
-          {onMargenes && <TarjetaAccion icono={<IconoProducto />} titulo="Márgenes" detalle="Costo y margen de cada artículo" onClick={onMargenes} />}
-          {onPorcentaje && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Porcentaje de ganancia" detalle="Se configura una sola vez" onClick={onPorcentaje} />}
-          {onPrecios && <TarjetaAccion icono={<IconoProducto />} titulo="Precios web" detalle="Precios de venta que ve la tienda" onClick={onPrecios} />}
-          {onListados && (
-            <TarjetaAccion
-              icono={<IconoListado />}
-              titulo="Listados"
-              detalle="Lo vendido a franquicias, costos y márgenes"
-              onClick={onListados}
+      <div className="fondo-operador w-full">
+        <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
+          <div className="hero-operador flex min-h-[22rem] flex-col items-center justify-end overflow-hidden rounded-3xl px-5 pb-8 pt-10 text-center text-white shadow-xl">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/recursos/logo.jpg"
+              alt={BRAND_NAME}
+              className="mb-4 h-28 w-28 rounded-2xl object-cover shadow-lg ring-2 ring-white/70"
             />
-          )}
-          {onMantenimiento && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Local, productos, web, ARCA y más" onClick={onMantenimiento} />}
-          {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Franquiciadas" detalle="Alta, datos y activar o pausar. Sin sus empleados" onClick={onFranquicias} />}
-          {onPedidosFranquicia && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicias" detalle="Llegan sin proveedor. Vos comprás y ponés el costo" onClick={onPedidosFranquicia} />}
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Operador central</p>
+            <p className="mt-2 font-display text-4xl font-bold italic leading-none drop-shadow-sm">{BRAND_NAME}</p>
+            <p className="mt-3 text-sm text-white/85">España · Argentina · Garay 1005</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {onProveedores && <TarjetaAccion icono={<IconoPedido />} titulo="Proveedores" detalle="Catálogo real de proveedores" onClick={onProveedores} />}
+            {onCompras && <TarjetaAccion icono={<IconoStock />} titulo="Compras" detalle="Pedidos de compra por proveedor" onClick={onCompras} />}
+            {onMargenes && <TarjetaAccion icono={<IconoProducto />} titulo="Márgenes" detalle="Costo y margen de cada artículo" onClick={onMargenes} />}
+            {onPorcentaje && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Porcentaje de ganancia" detalle="Se configura una sola vez" onClick={onPorcentaje} />}
+            {onPrecios && <TarjetaAccion icono={<IconoProducto />} titulo="Precios web" detalle="Precios de venta que ve la tienda" onClick={onPrecios} />}
+            {onListados && (
+              <TarjetaAccion
+                icono={<IconoListado />}
+                titulo="Listados"
+                detalle="Lo vendido a franquicias, costos y márgenes"
+                onClick={onListados}
+              />
+            )}
+            {onMantenimiento && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Local, productos, web, ARCA y más" onClick={onMantenimiento} />}
+            {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Franquiciadas" detalle="Alta, datos y activar o pausar. Sin sus empleados" onClick={onFranquicias} />}
+            {onPedidosFranquicia && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicias" detalle="Llegan sin proveedor. Vos comprás y ponés el costo" onClick={onPedidosFranquicia} />}
+          </div>
         </div>
-      </div>
       </div>
     );
   }

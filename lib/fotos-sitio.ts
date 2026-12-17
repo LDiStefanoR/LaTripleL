@@ -6,6 +6,7 @@ import {
   esUrlBlob,
   subirFotoBlob,
 } from "@/lib/blob-datos";
+import { comprimirImagenSitio } from "@/lib/comprimir-imagen";
 import {
   borrarFotoDrive,
   type CarpetaFotos,
@@ -40,14 +41,15 @@ export async function guardarFotoSitio(opts: {
   buffer: Buffer;
   mime: string;
 }) {
+  const comprimida = await comprimirImagenSitio(opts.buffer, opts.mime);
+  const nombreBase = opts.nombre.replace(/\.[^.]+$/, "") || opts.nombre;
+  const nombre = `${nombreBase}${comprimida.ext}`;
+  const buffer = comprimida.buffer;
+  const mime = comprimida.mime;
+
   if (blobActivo() || process.env.VERCEL) {
     try {
-      const url = await subirFotoBlob(
-        opts.carpeta,
-        opts.nombre,
-        opts.buffer,
-        opts.mime,
-      );
+      const url = await subirFotoBlob(opts.carpeta, nombre, buffer, mime);
       if (url) return url;
     } catch (error) {
       console.error("[foto] blob", error);
@@ -59,27 +61,27 @@ export async function guardarFotoSitio(opts: {
     }
   }
 
-  const destRecursos = rutaLocal("recursos", opts.carpeta, opts.nombre);
-  const destPublic = rutaLocal("public", opts.carpeta, opts.nombre);
+  const destRecursos = rutaLocal("recursos", opts.carpeta, nombre);
+  const destPublic = rutaLocal("public", opts.carpeta, nombre);
   await fs.mkdir(path.dirname(destRecursos), { recursive: true });
   await fs.mkdir(path.dirname(destPublic), { recursive: true });
-  await fs.writeFile(destRecursos, opts.buffer);
-  await fs.writeFile(destPublic, opts.buffer);
+  await fs.writeFile(destRecursos, buffer);
+  await fs.writeFile(destPublic, buffer);
 
   if (driveFotosActivo()) {
     try {
       await subirFotoDrive({
         carpeta: opts.carpeta,
-        nombre: opts.nombre,
-        buffer: opts.buffer,
-        mime: opts.mime,
+        nombre,
+        buffer,
+        mime,
       });
     } catch (error) {
       console.error("[drive] No se pudo subir la foto", error);
     }
   }
 
-  return `/recursos/${opts.carpeta}/${opts.nombre}`;
+  return `/recursos/${opts.carpeta}/${nombre}`;
 }
 
 export async function borrarFotoSitioSiLibre(

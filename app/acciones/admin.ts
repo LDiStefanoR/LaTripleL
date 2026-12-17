@@ -24,7 +24,7 @@ function revalidarSitio() {
   revalidatePath("/caja");
 }
 
-const MAX_FOTO = 5 * 1024 * 1024;
+const MAX_FOTO = 12 * 1024 * 1024;
 const TIPOS_FOTO: Record<string, string> = {
   "image/jpeg": ".jpg",
   "image/jpg": ".jpg",
@@ -34,7 +34,7 @@ const TIPOS_FOTO: Record<string, string> = {
 
 async function guardarFotoRubro(clave: string, archivo: File) {
   if (archivo.size > MAX_FOTO) {
-    return { error: "La imagen no puede pesar más de 5 MB." as const };
+    return { error: "La imagen no puede pesar más de 12 MB." as const };
   }
   const ext = TIPOS_FOTO[archivo.type];
   if (!ext) return { error: "Usá JPG, PNG o WebP." as const };

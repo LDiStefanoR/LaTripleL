@@ -66,3 +66,67 @@ body {
     radial-gradient(ellipse at 88% 18%, rgba(220, 47, 2, 0.28), transparent 32%),
     linear-gradient(165deg, #1a1a1a 0%, #0a0a0a 42%, #000000 100%);
 }
+
+/* Operador central: franjas España/Argentina; el logo va en <img> sin blend. */
+.hero-operador {
+  position: relative;
+  isolation: isolate;
+  background:
+    linear-gradient(
+      135deg,
+      #75aadb 0%,
+      #75aadb 14%,
+      #ffffff 14%,
+      #ffffff 22%,
+      #75aadb 22%,
+      #75aadb 36%,
+      #121212 36%,
+      #121212 58%,
+      #c60b1e 58%,
+      #c60b1e 72%,
+      #ffc400 72%,
+      #ffc400 86%,
+      #c60b1e 86%,
+      #c60b1e 100%
+    );
+}
+
+.hero-operador::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.18) 0%,
+    rgba(0, 0, 0, 0.35) 55%,
+    rgba(0, 0, 0, 0.55) 100%
+  );
+  pointer-events: none;
+}
+
+.hero-operador > * {
+  position: relative;
+  z-index: 1;
+}
+
+.fondo-operador {
+  min-height: 100%;
+  background-color: #f7f4ef;
+  background-image:
+    linear-gradient(
+      105deg,
+      rgba(117, 170, 219, 0.38) 0%,
+      rgba(117, 170, 219, 0.22) 18%,
+      rgba(255, 255, 255, 0.55) 18%,
+      rgba(255, 255, 255, 0.35) 24%,
+      transparent 24%,
+      transparent 76%,
+      rgba(198, 11, 30, 0.2) 76%,
+      rgba(198, 11, 30, 0.28) 88%,
+      rgba(255, 196, 0, 0.32) 88%,
+      rgba(255, 196, 0, 0.38) 100%
+    ),
+    radial-gradient(ellipse at 12% 0%, rgba(117, 170, 219, 0.2), transparent 42%),
+    radial-gradient(ellipse at 92% 100%, rgba(198, 11, 30, 0.14), transparent 40%);
+}

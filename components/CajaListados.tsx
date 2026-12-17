@@ -359,12 +359,12 @@ export function CajaListados({
       <h3 className="mt-6 font-display text-2xl font-bold">{tituloListado(tipo)}</h3>
       {tipo === "stock-actual" && (
         <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-          Al final está la valoración del stock: a costo de compra y a precio de venta. No cuenta stock cero ni negativo, ni los préstamos de efectivo.
+          Se muestra el stock real, también si es negativo (billetes −59, pilas −4, etc.). La valoración final solo suma stock positivo: los negativos no bajan el capital. No cuenta préstamos de efectivo.
         </p>
       )}
       {tipo === "valor-stock" && (
         <p className="mt-1 max-w-3xl text-sm text-neutral-600">
-          Suma el stock por el último costo y por el precio de venta. El total de abajo es el dinero inmovilizado en mercadería.
+          Lista el stock real (incluye negativos). En “costo/venta en stock” y en el total, solo valúa cantidad &gt; 0; los negativos aparecen como “Sin valuación” y no restan.
         </p>
       )}
       {tipo === "compras-proveedor" && (
@@ -462,15 +462,21 @@ export function CajaListados({
                     return String(fila[i] ?? "").toLowerCase().includes(buscado);
                   }),
                 )
-                .map((fila, indice) => (
-                <tr key={`${tipo}-${indice}`} className="border-t border-neutral-200">
+                .map((fila, indice) => {
+                  const esTotal = /total|valoraci[oó]n/i.test(String(fila[1] ?? fila[0] ?? ""));
+                  return (
+                <tr
+                  key={`${tipo}-${indice}`}
+                  className={`border-t border-neutral-200 ${esTotal ? "bg-neutral-50 font-bold" : ""}`}
+                >
                   {fila.map((celda, i) => (
                     <td key={`${indice}-${i}`} className="px-2 py-2">
                       {celda}
                     </td>
                   ))}
                 </tr>
-              ))}
+                  );
+              })}
             </tbody>
           </table>
           {tabla.filas.length === 0 && (

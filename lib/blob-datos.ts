@@ -8,18 +8,20 @@ let accesoUsado: Acceso | null = null;
 
 function idTienda() {
   return (
+    process.env.BLOB_STORE_ID ||
+    process.env.MARVEBLOB2_STORE_ID ||
     process.env.marveBlob2_STORE_ID ||
     process.env.marvegota_STORE_ID ||
-    process.env.BLOB_STORE_ID ||
     ""
   ).trim();
 }
 
 function tokenTienda() {
   return (
+    process.env.BLOB_READ_WRITE_TOKEN ||
+    process.env.MARVEBLOB2_READ_WRITE_TOKEN ||
     process.env.marveBlob2_READ_WRITE_TOKEN ||
     process.env.marvegota_READ_WRITE_TOKEN ||
-    process.env.BLOB_READ_WRITE_TOKEN ||
     ""
   ).trim();
 }
@@ -176,7 +178,7 @@ export async function subirFotoBlob(
   prepararEnvBlob();
   if (!idTienda() && !tokenTienda()) {
     throw new Error(
-      "Vercel no ve la tienda Blob. Conectá el store privado al proyecto (marveBlob2_STORE_ID) y redesplegá.",
+      "Vercel no ve la tienda Blob. Conectá el store privado marveBlob2 al proyecto (BLOB_STORE_ID) y redesplegá.",
     );
   }
   try {

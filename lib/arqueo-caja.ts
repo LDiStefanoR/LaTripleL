@@ -57,6 +57,11 @@ export function totalConteo(conteo: ConteoBillete[]) {
   return conteo.reduce((suma, item) => suma + item.valor * item.cantidad, 0);
 }
 
+/** Efectivo esperado al cierre: apertura del turno + ventas de contado del día. */
+export function efectivoEsperado(apertura: number, ventasContado: number) {
+  return Math.max(0, Math.round(apertura) + Math.round(ventasContado));
+}
+
 export async function registrarArqueo(datos: {
   tipo: "apertura" | "cierre";
   empleadoId: string;
@@ -74,7 +79,7 @@ export async function registrarArqueo(datos: {
     actual.movimientos.find(
       (m) => m.tipo === "apertura" && m.empleadoId === datos.empleadoId && hoyArgentina(new Date(m.creadoEn)) === hoy,
     )?.total ?? 0;
-  const esperado = datos.tipo === "cierre" ? apertura + datos.ventasContado : total;
+  const esperado = datos.tipo === "cierre" ? efectivoEsperado(apertura, datos.ventasContado) : total;
   const movimiento: ArqueoCaja = {
     id: randomUUID(),
     tipo: datos.tipo,

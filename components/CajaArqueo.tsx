@@ -9,6 +9,8 @@ export function CajaArqueo({
   tipo,
   billetes,
   ventasContado,
+  ventasTransferencia = 0,
+  ventasTotales = 0,
   ventasEmpleado,
   ventas = [],
   apertura,
@@ -17,7 +19,12 @@ export function CajaArqueo({
 }: {
   tipo: "apertura" | "cierre";
   billetes: number[];
+  /** Efectivo / contado del día (suma a lo esperado en caja). */
   ventasContado: number;
+  /** Transferencias y medios electrónicos del día. */
+  ventasTransferencia?: number;
+  /** Todas las ventas cobradas + deuda del día. */
+  ventasTotales?: number;
   ventasEmpleado: number;
   ventas?: { id: string; numero: number; cliente: string; total: number; formaPago: string }[];
   apertura: number;
@@ -42,7 +49,7 @@ export function CajaArqueo({
     data.set("ventasContado", String(ventasContado));
     data.set("ventasEmpleado", String(ventasEmpleado));
     if (tipo === "cierre") {
-      data.set("dejaEnCaja", String(dejaNumero));
+      data.set("dejaEnCaja", String(dejaNumero || total));
       data.set("extraccionPosterior", String(extraccionNumero));
     }
     setError("");
@@ -60,15 +67,16 @@ export function CajaArqueo({
   return (
     <div className="fixed inset-0 z-[75] flex items-start justify-center bg-black/50 p-4 pt-10">
       <div className={`${caja.popup} max-h-[88dvh] max-w-xl overflow-auto`}>
-        <p className={caja.kicker}>{tipo === "apertura" ? "Apertura" : "Cierre"}</p>
+        <p className={caja.kicker}>Control de caja</p>
         <h2 className="font-display text-2xl font-bold">
-          {tipo === "apertura" ? "¿Con cuánto abrís la caja?" : "Cierre de caja"}
+          {tipo === "apertura" ? "Apertura · contá los billetes" : "Cierre · arqueo del día"}
         </h2>
         <p className="mt-1 text-sm text-neutral-600">
           {tipo === "apertura"
-            ? "Contá los billetes que dejó el empleado anterior. Ese total es la apertura del turno."
-            : "Contá el efectivo, mirá cuánto se vendió en contado y cuánto debería haber. Anotá cuánto dejás y si después va a haber una extracción."}
+            ? "Primera vez del turno: cargá cuántos billetes hay de cada valor. El total se calcula solo."
+            : "Contá el efectivo y comparalo con lo que debería haber según la apertura y las ventas de contado."}
         </p>
+
         <div className="mt-4 grid gap-2">
           {billetes.map((valor) => (
             <label key={valor} className="grid grid-cols-[7rem_1fr_auto] items-center gap-2 text-sm font-bold">
@@ -79,22 +87,62 @@ export function CajaArqueo({
                 onChange={(e) => setCantidades((prev) => ({ ...prev, [valor]: e.target.value.replace(/\D/g, "") }))}
                 className={caja.campo}
                 placeholder="0"
+                autoFocus={valor === billetes[0]}
               />
               <span className="w-24 text-right">{formatoPesos(valor * (Number(cantidades[valor] ?? "") || 0))}</span>
             </label>
           ))}
         </div>
         <p className="mt-4 font-display text-3xl font-bold">{formatoPesos(total)}</p>
+        <p className="text-xs font-semibold text-neutral-500">
+          {tipo === "apertura" ? "Total con el que abrís la caja" : "Efectivo contado ahora"}
+        </p>
+
         {tipo === "cierre" && (
           <>
-            <ul className="mt-3 space-y-1 text-sm">
-              <li>Apertura (lo que había): {formatoPesos(apertura)}</li>
-              <li>Ventas en efectivo del día: {formatoPesos(ventasContado)}</li>
-              <li>Ventas de este empleado: {formatoPesos(ventasEmpleado)}</li>
-              <li className="font-bold">Efectivo esperado: {formatoPesos(esperado)}</li>
-              <li>Contado ahora: {formatoPesos(total)}</li>
-              <li>Diferencia: {formatoPesos(total - esperado)}</li>
-            </ul>
+            <div className="mt-4 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm">
+              <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">Reporte del día</p>
+              <ul className="mt-2 space-y-1">
+                <li className="flex justify-between gap-3">
+                  <span>Ventas totales del día</span>
+                  <span className="font-bold">{formatoPesos(ventasTotales)}</span>
+                </li>
+                <li className="flex justify-between gap-3">
+                  <span>Ventas de contado (efectivo)</span>
+                  <span className="font-bold">{formatoPesos(ventasContado)}</span>
+                </li>
+                <li className="flex justify-between gap-3">
+                  <span>Ventas por transferencia / electrónico</span>
+                  <span className="font-bold">{formatoPesos(ventasTransferencia)}</span>
+                </li>
+                <li className="flex justify-between gap-3">
+                  <span>Ventas de este empleado</span>
+                  <span className="font-bold">{formatoPesos(ventasEmpleado)}</span>
+                </li>
+                <li className="mt-2 flex justify-between gap-3 border-t border-neutral-200 pt-2">
+                  <span>Apertura</span>
+                  <span className="font-bold">{formatoPesos(apertura)}</span>
+                </li>
+                <li className="flex justify-between gap-3 font-black text-movipack">
+                  <span>Efectivo que debería haber</span>
+                  <span>{formatoPesos(esperado)}</span>
+                </li>
+                <li className="flex justify-between gap-3">
+                  <span>Contado ahora</span>
+                  <span className="font-bold">{formatoPesos(total)}</span>
+                </li>
+                <li className="flex justify-between gap-3">
+                  <span>Diferencia</span>
+                  <span className={`font-bold ${total - esperado === 0 ? "text-emerald-700" : "text-cape"}`}>
+                    {formatoPesos(total - esperado)}
+                  </span>
+                </li>
+              </ul>
+              <p className="mt-2 text-xs text-neutral-500">
+                Efectivo esperado = apertura + ventas de contado. Las transferencias no entran a la caja física.
+              </p>
+            </div>
+
             <div className="mt-4 grid gap-2 sm:grid-cols-2">
               <label className="text-sm font-bold">
                 ¿Cuánto dejás en la caja?
@@ -118,10 +166,11 @@ export function CajaArqueo({
               </label>
             </div>
             <p className="mt-2 text-xs text-neutral-500">
-              La extracción posterior también podés cargarla después en Extracciones, con rubro (proveedores, uber, sueldos…).
+              La extracción posterior también podés cargarla en Extracciones (proveedores, uber, sueldos…).
             </p>
           </>
         )}
+
         {tipo === "cierre" && ventas.length > 0 && (
           <ul className="mt-3 max-h-40 overflow-auto rounded-xl border border-neutral-200 text-sm">
             {ventas.map((venta) => (
@@ -131,14 +180,20 @@ export function CajaArqueo({
             ))}
           </ul>
         )}
+
         {error && <p className="mt-3 text-sm font-bold text-cape">{error}</p>}
         <div className="mt-4 flex gap-2">
           <button type="button" disabled={pending} className={caja.primario} onClick={guardar}>
             {pending ? "Guardando…" : tipo === "apertura" ? "Abrir caja" : "Cerrar caja"}
           </button>
-          <button type="button" className={caja.boton} onClick={onCerrar}>
-            Cancelar
-          </button>
+          {tipo === "cierre" && (
+            <button type="button" className={caja.boton} onClick={onCerrar}>
+              Cancelar
+            </button>
+          )}
+          {tipo === "apertura" && (
+            <p className="self-center text-xs text-neutral-500">Tenés que abrir la caja para vender.</p>
+          )}
         </div>
       </div>
     </div>

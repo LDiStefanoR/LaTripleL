@@ -12,7 +12,8 @@ import { leerRubros } from "@/lib/rubros";
 import { exigirPermisoCaja } from "@/lib/exigir-permiso";
 import { esFranquiciada, puedeCobrar } from "@/lib/roles";
 
-const MAX_BYTES = 5 * 1024 * 1024;
+/** Límite del archivo original; al guardar se comprime a WebP liviano. */
+const MAX_BYTES = 12 * 1024 * 1024;
 const TIPOS: Record<string, string> = {
   "image/jpeg": ".jpg",
   "image/jpg": ".jpg",
@@ -87,7 +88,7 @@ export async function subirImagenProducto(
     return { error: "Elegí una imagen de tu PC." };
   }
   if (archivo.size > MAX_BYTES) {
-    return { error: "La imagen no puede pesar más de 5 MB." };
+    return { error: "La imagen no puede pesar más de 12 MB." };
   }
   const mime =
     archivo.type ||
@@ -603,7 +604,7 @@ export async function crearProductoRapido(form: FormData): Promise<EstadoImagen>
 
   const archivo = form.get("imagen");
   if (archivo instanceof Blob && archivo.size > 0) {
-    if (archivo.size > MAX_BYTES) return { error: "La imagen no puede pesar más de 5 MB." };
+    if (archivo.size > MAX_BYTES) return { error: "La imagen no puede pesar más de 12 MB." };
     const nombreFoto = "name" in archivo ? String((archivo as File).name || "").toLowerCase() : "";
     const mime = TIPOS[archivo.type]
       ? archivo.type
