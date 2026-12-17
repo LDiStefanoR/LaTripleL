@@ -133,6 +133,7 @@ export default async function CajaPage({
         precioOperador: esFranquiciada(sesion.rol) ? precioOperadorPorProducto.get(p.id) ?? null : null,
         mostrarEnCaja: p.mostrarEnCaja !== false,
         codigosBarra: p.codigosBarra ?? [],
+        imagen: p.imagen?.trim() || "",
       }))}
       proveedores={esFranquiciada(sesion.rol) ? [] : proveedores}
       pedidosProveedor={esFranquiciada(sesion.rol) ? [] : pedidosProveedor}

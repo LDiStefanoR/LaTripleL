@@ -23,10 +23,20 @@ type ProductoPedido = {
   stock: number | null;
   stockMinimo?: number | null;
   proveedorId?: string;
-  /** Precio que el operador central asignó a la franquicia (no el costo de proveedor). */
+  /** Costo de compra del catálogo (si el rol lo ve). */
+  costo?: number | null;
+  /** Precio que el operador central asignó a la franquicia (costo para el local). */
   precioOperador?: number | null;
   codigosBarra?: string[];
+  /** Foto del producto si está cargada. */
+  imagen?: string;
 };
+
+function precioCostoPedido(p: ProductoPedido) {
+  if (typeof p.precioOperador === "number" && p.precioOperador > 0) return p.precioOperador;
+  if (typeof p.costo === "number" && p.costo > 0) return p.costo;
+  return null;
+}
 
 function norm(texto: string) {
   return texto
@@ -35,11 +45,36 @@ function norm(texto: string) {
     .toLowerCase();
 }
 
+function stockDe(p: ProductoPedido) {
+  return typeof p.stock === "number" ? p.stock : 0;
+}
+
+/** Amarillo: por debajo del mínimo, pero con stock > 0. */
 function bajoMinimo(p: ProductoPedido) {
-  const stock = typeof p.stock === "number" ? p.stock : 0;
+  const stock = stockDe(p);
   const min = typeof p.stockMinimo === "number" ? p.stockMinimo : null;
   if (min == null) return false;
-  return stock <= min;
+  return stock > 0 && stock < min;
+}
+
+function sinStock(p: ProductoPedido) {
+  return stockDe(p) <= 0;
+}
+
+/** Verde: stock igual o superior al mínimo. */
+function okMinimo(p: ProductoPedido) {
+  const stock = stockDe(p);
+  const min = typeof p.stockMinimo === "number" ? p.stockMinimo : null;
+  if (stock <= 0) return false;
+  if (min == null) return true;
+  return stock >= min;
+}
+
+function fondoStockPedido(p: ProductoPedido) {
+  if (sinStock(p)) return "bg-red-50";
+  if (bajoMinimo(p)) return "bg-[#FFF6C8]";
+  if (okMinimo(p)) return "bg-emerald-50";
+  return "bg-white";
 }
 
 export function PedidoFranquiciaPanel({
@@ -72,7 +107,7 @@ export function PedidoFranquiciaPanel({
     const q = norm(buscar.trim());
     return productos
       .filter((p) => !grupo || p.seccion === grupo)
-      .filter((p) => !soloBajos || bajoMinimo(p))
+      .filter((p) => !soloBajos || sinStock(p) || bajoMinimo(p))
       .filter((p) => {
         if (!q) return true;
         const barras = (p.codigosBarra || []).join(" ");
@@ -85,9 +120,10 @@ export function PedidoFranquiciaPanel({
       .sort((a, b) => {
         const sa = (etiqueta[a.seccion] ?? a.seccion).localeCompare(etiqueta[b.seccion] ?? b.seccion, "es");
         if (sa !== 0) return sa;
-        const ba = bajoMinimo(a) ? 0 : 1;
-        const bb = bajoMinimo(b) ? 0 : 1;
-        if (ba !== bb) return ba - bb;
+        const prioridad = (p: ProductoPedido) => (sinStock(p) ? 0 : bajoMinimo(p) ? 1 : 2);
+        const pa = prioridad(a);
+        const pb = prioridad(b);
+        if (pa !== pb) return pa - pb;
         return nombreVitrina(a.nombre).localeCompare(nombreVitrina(b.nombre), "es");
       });
   }, [productos, grupo, soloBajos, buscar, etiqueta]);
@@ -98,7 +134,7 @@ export function PedidoFranquiciaPanel({
         const producto = productos.find((p) => p.id === productoId);
         const cant = Number(cantidad) || 0;
         if (!producto || cant <= 0) return null;
-        const precio = producto.precioOperador ?? 0;
+        const precio = precioCostoPedido(producto) ?? 0;
         return {
           producto,
           cantidad: cant,
@@ -116,7 +152,7 @@ export function PedidoFranquiciaPanel({
 
   const totalTicket = ticket.reduce((s, l) => s + l.subtotal, 0);
   const unidadesTicket = ticket.reduce((s, l) => s + l.cantidad, 0);
-  const bajosCount = productos.filter(bajoMinimo).length;
+  const bajosCount = productos.filter((p) => sinStock(p) || bajoMinimo(p)).length;
 
   function setCantidad(id: string, valor: string) {
     setCantidades((prev) => ({ ...prev, [id]: valor.replace(/\D/g, "") }));
@@ -124,16 +160,20 @@ export function PedidoFranquiciaPanel({
 
   function pedirFaltantes() {
     const next: Record<string, string> = { ...cantidades };
+    let cargados = 0;
     for (const p of productos) {
-      if (!bajoMinimo(p)) continue;
-      const stock = typeof p.stock === "number" ? p.stock : 0;
+      if (!sinStock(p) && !bajoMinimo(p)) continue;
+      const stock = stockDe(p);
       const min = typeof p.stockMinimo === "number" ? p.stockMinimo : 0;
       const falta = Math.max(0, min - stock);
-      if (falta > 0) next[p.id] = String(falta);
+      if (falta > 0) {
+        next[p.id] = String(falta);
+        cargados += 1;
+      }
     }
     setCantidades(next);
     setSoloBajos(true);
-    setAviso(`Se cargaron las faltas hasta el mínimo (${bajosCount} productos bajos).`);
+    setAviso(`Se cargaron las faltas hasta el mínimo (${cargados} de ${bajosCount} en rojo/amarillo).`);
   }
 
   function enviar() {
@@ -211,50 +251,64 @@ export function PedidoFranquiciaPanel({
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.9fr)]">
         <ul className="max-h-[32rem] overflow-auto rounded-2xl border border-neutral-200 bg-white">
+          {/* Fila fina: código | nombre | foto | stock | mínimo | costo | pedir */}
           {lista.length === 0 && (
             <li className="px-3 py-8 text-center text-sm font-semibold text-neutral-500">
               No hay productos con ese filtro.
             </li>
           )}
+          <li className="sticky top-0 z-[1] min-w-[46rem] grid grid-cols-[5.5rem_minmax(8rem,1.4fr)_1.75rem_3.25rem_3.25rem_5rem_3.75rem] items-center gap-1.5 border-b border-neutral-200 bg-neutral-100 px-2 py-1.5 text-[10px] font-black uppercase tracking-wide text-neutral-600">
+            <span>Código</span>
+            <span>Artículo</span>
+            <span className="text-center">Foto</span>
+            <span className="text-right">Stock</span>
+            <span className="text-right">Mín.</span>
+            <span className="text-right">Costo</span>
+            <span className="text-right">Pedir</span>
+          </li>
           {lista.map((p, i) => {
-            const stock = typeof p.stock === "number" ? p.stock : 0;
+            const stock = stockDe(p);
             const min = typeof p.stockMinimo === "number" ? p.stockMinimo : null;
-            const bajo = bajoMinimo(p);
+            const costo = precioCostoPedido(p);
+            const foto = p.imagen?.trim() || "";
             const seccionAnt = i > 0 ? lista[i - 1].seccion : "";
             const mostrarGrupo = !grupo && p.seccion !== seccionAnt;
             return (
-              <li key={p.id} className="border-b border-neutral-100 last:border-0">
+              <li key={p.id} className="min-w-[46rem] border-b border-neutral-100 last:border-0">
                 {mostrarGrupo && (
-                  <p className="sticky top-0 z-[1] border-b border-movipack/15 bg-movipack/10 px-3 py-1.5 text-xs font-black uppercase tracking-wide text-movipack">
+                  <p className="sticky top-7 z-[1] border-b border-movipack/15 bg-movipack/10 px-2 py-1 text-[10px] font-black uppercase tracking-wide text-movipack">
                     {etiqueta[p.seccion] ?? p.seccion}
                   </p>
                 )}
                 <div
-                  className={`grid grid-cols-[1fr_5.5rem] items-center gap-2 px-3 py-2 text-sm sm:grid-cols-[1fr_7rem_5.5rem] ${
-                    bajo ? "bg-amber-50/80" : ""
-                  }`}
+                  className={`grid grid-cols-[5.5rem_minmax(8rem,1.4fr)_1.75rem_3.25rem_3.25rem_5rem_3.75rem] items-center gap-1.5 px-2 py-0.5 text-xs leading-none ${fondoStockPedido(p)}`}
                 >
-                  <span>
-                    <span className="font-bold">{nombreVitrina(p.nombre)}</span>
-                    <span className="block text-xs text-neutral-500">
-                      Stock {stock}
-                      {min != null ? ` · mín ${min}` : " · sin mínimo"}
-                      {bajo ? " · bajo" : ""}
-                      {p.precioOperador != null && p.precioOperador > 0
-                        ? ` · ${formatoPesos(p.precioOperador)}`
-                        : ""}
-                    </span>
-                  </span>
-                  <span className="hidden text-right text-xs font-semibold text-neutral-500 sm:block">
+                  <p className="truncate font-semibold text-neutral-700" title={p.codigo}>
                     {p.codigo}
-                  </span>
+                  </p>
+                  <p className="min-w-0 truncate font-bold text-neutral-900" title={nombreVitrina(p.nombre)}>
+                    {nombreVitrina(p.nombre)}
+                  </p>
+                  <div className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-md border border-neutral-200/80 bg-white/70 shadow-sm">
+                    {foto ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={foto} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <span className="text-[9px] font-bold text-neutral-300">·</span>
+                    )}
+                  </div>
+                  <p className="text-right font-bold text-neutral-900 tabular-nums">{stock}</p>
+                  <p className="text-right font-bold text-neutral-900 tabular-nums">{min == null ? "—" : min}</p>
+                  <p className="text-right font-bold text-neutral-900 tabular-nums">
+                    {costo != null ? formatoPesos(costo) : "—"}
+                  </p>
                   <input
                     inputMode="numeric"
                     value={cantidades[p.id] ?? ""}
                     onChange={(e) => setCantidad(p.id, e.target.value)}
                     placeholder="0"
-                    aria-label={`Cantidad ${p.nombre}`}
-                    className={`${caja.campo} text-right`}
+                    aria-label={`Cantidad a pedir ${p.nombre}`}
+                    className={`${caja.campo} h-7 w-full rounded-lg px-1 py-0 text-center text-xs font-bold`}
                   />
                 </div>
               </li>

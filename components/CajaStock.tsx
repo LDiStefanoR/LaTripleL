@@ -25,7 +25,7 @@ export function MenuStock({
   onSalir,
   ocultarProveedor = false,
   onPedidoCentral,
-  /** Franquicia / empleado local: solo pedir mercadería, sin tocar stock ni precios. */
+  /** Franquicia / empleado local: pedir, regularizar e inventario; sin compras a proveedor ni precios. */
   soloPedidosMercaderia = false,
 }: {
   onPedido: () => void;
@@ -42,34 +42,32 @@ export function MenuStock({
     <section className="mx-auto max-w-5xl px-4 py-6">
       <p className={caja.kicker}>Depósito</p>
       <h2 className={caja.titulo}>Stock</h2>
-      {onPedidoCentral && (
-        <p className="mt-2 max-w-2xl text-sm text-neutral-600">
-          {soloPedidosMercaderia
-            ? "Desde acá pedís mercadería al operador central. No se cambian stock ni precios."
-            : "Lo principal es armar el ticket de pedido al operador: stock, mínimos, por categoría y total estimado."}
-        </p>
-      )}
+      <p className="mt-2 max-w-2xl text-sm text-neutral-600">
+        {soloPedidosMercaderia
+          ? "Pedí mercadería al operador, regularizá tu stock (con incidencia) y consultá el inventario. Sin cambiar precios."
+          : "Pedidos, entradas, regularizaciones e inventario del depósito."}
+      </p>
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         {onPedidoCentral && (
           <div className="sm:col-span-2">
             <button
               type="button"
               onClick={onPedidoCentral}
-              className="group relative flex w-full min-h-[7.5rem] items-center gap-5 overflow-hidden rounded-3xl border-2 border-movipack bg-gradient-to-br from-movipack via-movipack to-movipack-dark px-5 py-5 text-left text-white shadow-xl shadow-movipack/30 transition hover:brightness-110 focus:outline-none focus:ring-4 focus:ring-confetti/50"
+              className="group relative flex w-full min-h-[8.5rem] items-center gap-5 overflow-hidden rounded-3xl border-2 border-movipack bg-gradient-to-br from-movipack via-movipack to-movipack-dark px-5 py-5 text-left text-white shadow-xl shadow-movipack/35 transition hover:brightness-110 focus:outline-none focus:ring-4 focus:ring-confetti/50"
             >
               <span
-                className="pointer-events-none absolute -right-6 -top-8 h-36 w-36 rounded-full bg-confetti/25 blur-2xl"
+                className="pointer-events-none absolute -right-6 -top-8 h-40 w-40 rounded-full bg-confetti/30 blur-2xl"
                 aria-hidden
               />
-              <span className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-4xl ring-2 ring-white/40">
+              <span className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-4xl ring-2 ring-white/40 sm:h-20 sm:w-20 sm:text-5xl">
                 📦
               </span>
               <span className="relative min-w-0">
                 <span className="block font-display text-2xl font-bold leading-tight sm:text-3xl">
-                  Pedidos de mercadería
+                  Pedir al proveedor — La Triple L
                 </span>
                 <span className="mt-1 block text-sm font-semibold text-white/90 sm:text-base">
-                  Ver stock y mínimos por categoría · cargar cantidades · enviar el ticket al operador
+                  Stock y mínimos por categoría · cantidades · ticket al operador central
                 </span>
               </span>
             </button>
@@ -81,12 +79,26 @@ export function MenuStock({
         {!soloPedidosMercaderia && !ocultarProveedor && (
           <TarjetaAccion icono={<IconoEntrada />} titulo="Entrada de stock" detalle="Sumar mercadería y actualizar el costo" onClick={onEntrada} />
         )}
-        {!soloPedidosMercaderia && (
-          <TarjetaAccion icono={<IconoRegularizar />} titulo="Regularizar stock" detalle="Corregir o descontar lo contado" onClick={onRegularizar} />
+        {soloPedidosMercaderia && (
+          <TarjetaAccion
+            icono={<IconoEntrada />}
+            titulo="Entrada de stock"
+            detalle="Controlá lo pedido vs lo que te entrega el operador"
+            onClick={onEntrada}
+          />
         )}
-        {!soloPedidosMercaderia && (
-          <TarjetaAccion icono={<IconoInventario />} titulo="Inventario" detalle="Ver, filtrar y editar productos" onClick={onInventario} />
-        )}
+        <TarjetaAccion
+          icono={<IconoRegularizar />}
+          titulo="Regularizar stock"
+          detalle="Aumentar o descontar · genera incidencia con motivo"
+          onClick={onRegularizar}
+        />
+        <TarjetaAccion
+          icono={<IconoInventario />}
+          titulo="Ver inventario"
+          detalle="Stock actual y mínimo por categorías"
+          onClick={onInventario}
+        />
       </div>
       <button type="button" className={`${caja.boton} mt-8`} onClick={onSalir}>
         Salir

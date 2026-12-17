@@ -336,12 +336,24 @@ export function PanelIncidencias({
   incidencias,
   onVolver,
 }: {
-  incidencias: { id: string; creadoEn: string; empleado: string; tipo: string; detalle: string }[];
+  incidencias: {
+    id: string;
+    creadoEn: string;
+    empleado: string;
+    tipo: string;
+    detalle: string;
+    productoCodigo?: string;
+    productoNombre?: string;
+    stockAnterior?: number | null;
+    stockNuevo?: number;
+    motivo?: string;
+    destacada?: boolean;
+  }[];
   onVolver: () => void;
 }) {
   const etiqueta = {
     borro_linea: "Sacó un producto de la venta",
-    regularizacion: "Regularizó stock",
+    regularizacion: "Descontó / regularizó stock",
     aumento_stock: "Aumentó stock",
   };
   return (
@@ -349,19 +361,40 @@ export function PanelIncidencias({
       <p className={caja.kicker}>Control</p>
       <h2 className="font-display text-3xl font-bold">Incidencias</h2>
       <p className="mt-2 text-sm text-neutral-600">
-        Regularizaciones de stock (con el producto) y borrados de línea al escanear. Sirve para controlar si alguien mira el precio y saca el ítem sin terminar la venta.
+        Regularizaciones de stock (con producto, cantidades y motivo) y borrados de línea al escanear. Los descuentos
+        quedan destacados.
       </p>
       <ul className="mt-4 space-y-2">
         {incidencias.length === 0 && <li className="text-sm">No hay incidencias.</li>}
         {incidencias.map((item) => (
-          <li key={item.id} className="rounded-2xl border border-neutral-200 bg-white px-3 py-2 text-sm">
-            <p className="font-bold">{etiqueta[item.tipo as keyof typeof etiqueta] ?? item.tipo} · {item.empleado}</p>
+          <li
+            key={item.id}
+            className={`rounded-2xl border px-3 py-2 text-sm ${
+              item.destacada || item.tipo === "regularizacion"
+                ? "border-cape/35 bg-red-50"
+                : "border-neutral-200 bg-white"
+            }`}
+          >
+            <p className="font-bold">
+              {etiqueta[item.tipo as keyof typeof etiqueta] ?? item.tipo} · {item.empleado}
+            </p>
+            {(item.productoCodigo || item.productoNombre) && (
+              <p className="mt-1 font-semibold text-neutral-800">
+                {item.productoCodigo} {item.productoNombre}
+                {typeof item.stockNuevo === "number"
+                  ? ` · ${item.stockAnterior == null ? "sin control" : item.stockAnterior} → ${item.stockNuevo}`
+                  : ""}
+              </p>
+            )}
+            {item.motivo && <p className="mt-1 text-neutral-700">Motivo: {item.motivo}</p>}
             <p className="text-neutral-600">{item.detalle}</p>
             <p className="text-xs text-neutral-400">{new Date(item.creadoEn).toLocaleString("es-AR")}</p>
           </li>
         ))}
       </ul>
-      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>Volver</button>
+      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>
+        Volver
+      </button>
     </section>
   );
 }

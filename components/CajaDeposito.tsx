@@ -936,6 +936,8 @@ function Regularizar({
   const [q, setQ] = useState("");
   const [elegido, setElegido] = useState<string | null>(null);
   const [contado, setContado] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [errorLocal, setErrorLocal] = useState("");
   const lista = useMemo(() => {
     const t = q.trim().toLowerCase();
     const base = t
@@ -944,14 +946,28 @@ function Regularizar({
     return base.slice(0, 12);
   }, [productos, q]);
   const producto = productos.find((p) => p.id === elegido) ?? null;
+  const stockActual = producto && typeof producto.stock === "number" ? producto.stock : null;
+  const nuevo = Math.round(Number(String(contado).replace(",", ".")));
+  const baja =
+    producto != null &&
+    Number.isFinite(nuevo) &&
+    stockActual != null &&
+    nuevo < stockActual;
+  const aumento =
+    producto != null &&
+    Number.isFinite(nuevo) &&
+    (stockActual == null || nuevo > stockActual);
 
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
+      <p className={caja.kicker}>Stock del local</p>
       <h2 className="font-display text-2xl font-bold">Regularizar stock</h2>
-      <p className="mt-1 text-sm">
-        Contá lo que hay en la góndola y guardá ese número. Reemplaza el stock del sistema.
+      <p className="mt-1 text-sm text-neutral-600">
+        Aumentá o descontá cantidades. Cada cambio genera una incidencia con fecha, usuaria, producto y motivo.
+        {baja ? " El descuento exige un motivo claro." : ""}
       </p>
       <div className="mt-3">{aviso}</div>
+      {errorLocal && <p className={`${caja.avisoErrorPlano} mt-3`}>{errorLocal}</p>}
       <input
         value={q}
         onChange={(e) => setQ(e.target.value)}
@@ -969,6 +985,8 @@ function Regularizar({
               onClick={() => {
                 setElegido(p.id);
                 setContado(p.stock == null ? "" : String(p.stock));
+                setMotivo("");
+                setErrorLocal("");
               }}
             >
               <span>
@@ -981,35 +999,75 @@ function Regularizar({
       </ul>
       {producto && (
         <form
-          className="mt-4 flex flex-wrap items-end gap-3"
+          className={`mt-4 grid gap-3 rounded-2xl border p-4 ${
+            baja ? "border-cape/40 bg-red-50" : aumento ? "border-emerald-300 bg-emerald-50" : "border-neutral-200 bg-white"
+          }`}
           onSubmit={(e) => {
             e.preventDefault();
+            if (!Number.isFinite(nuevo) || nuevo < 0) {
+              setErrorLocal("Ingresá un stock válido (0 o más).");
+              return;
+            }
+            if (baja && motivo.trim().length < 3) {
+              setErrorLocal("Si descontás mercadería, el motivo de la incidencia es obligatorio.");
+              return;
+            }
+            if (aumento && motivo.trim().length < 3) {
+              setErrorLocal("Indicá por qué aumentás el stock (ej. hallazgo, ajuste de conteo).");
+              return;
+            }
+            setErrorLocal("");
             const data = new FormData();
             data.set("productoId", producto.id);
-            data.set("contado", contado);
+            data.set("contado", String(nuevo));
+            data.set("motivo", motivo.trim());
             onGuardar(data);
+            setMotivo("");
           }}
         >
+          <p className="text-sm font-bold">
+            {producto.codigo} · {nombreVitrina(producto.nombre)}
+            <span className="mt-1 block text-xs font-semibold text-neutral-600">
+              Actual: {stockActual == null ? "sin control" : stockActual}
+              {Number.isFinite(nuevo) ? ` → nuevo: ${nuevo}` : ""}
+              {baja ? " · DESCUENTO" : aumento ? " · AUMENTO" : ""}
+            </span>
+          </p>
           <label className="text-sm font-bold">
-            Stock contado de {producto.codigo}
+            Stock contado
             <input
               value={contado}
-              onChange={(e) => setContado(e.target.value)}
+              onChange={(e) => setContado(e.target.value.replace(/[^\d]/g, ""))}
               inputMode="numeric"
               required
               className={`${CAMPO} mt-1 w-32`}
             />
           </label>
+          <label className={`text-sm font-bold ${baja ? "text-cape" : ""}`}>
+            {baja ? "Motivo del descuento (obligatorio · incidencia destacada)" : "Motivo / razón del ajuste"}
+            <textarea
+              value={motivo}
+              onChange={(e) => setMotivo(e.target.value)}
+              rows={3}
+              required
+              placeholder={
+                baja
+                  ? "Ej. rotura, vencido, error de carga, merma…"
+                  : "Ej. se encontró mercadería, corrección de inventario…"
+              }
+              className={`${CAMPO} mt-1 ${baja ? "border-cape/50 focus:border-cape focus:ring-cape/20" : ""}`}
+            />
+          </label>
           <button
             type="submit"
             disabled={pending}
-            className="rounded bg-neutral-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+            className={`${baja ? caja.peligroAlto : caja.primarioAlto} disabled:opacity-50`}
           >
-            {pending ? "Guardando…" : "Guardar"}
+            {pending ? "Guardando…" : baja ? "Descontar y registrar incidencia" : "Guardar y registrar incidencia"}
           </button>
         </form>
       )}
-      <button type="button" className="mt-4 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm px-4 py-2 text-sm font-bold" onClick={onVolver}>
+      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>
         Volver
       </button>
       {movimientos.length > 0 && (

@@ -320,30 +320,72 @@ async function franquiciaOperativa() {
 export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await sesionCaja("stock");
   if (!sesion) return { error: "No tenés permiso." };
+  const motivo = texto(form, "motivo");
+  const productoId = texto(form, "productoId");
+  const contado = Math.round(Number(String(form.get("contado") ?? "").replace(",", ".")));
+  if (!Number.isFinite(contado) || contado < 0) return { error: "El stock contado no puede ser negativo." };
+
   const franquiciaId = await franquiciaOperativa();
   if (franquiciaId && franquiciaId !== ID_FRANQUICIA_CASA) {
-    const productoId = texto(form, "productoId");
-    const contado = Math.round(Number(String(form.get("contado") ?? "").replace(",", ".")));
-    if (!Number.isFinite(contado) || contado < 0) return { error: "El stock contado no puede ser negativo." };
+    const { stockFranquicia } = await import("@/lib/stock-franquicia");
+    const { leerProductos } = await import("@/lib/productos");
+    const anterior = await stockFranquicia(franquiciaId, productoId);
+    const baja = contado < anterior;
+    const aumento = contado > anterior;
+    if ((baja || aumento) && motivo.length < 3) {
+      return {
+        error: baja
+          ? "Si descontás mercadería, el motivo de la incidencia es obligatorio."
+          : "Indicá el motivo del aumento de stock.",
+      };
+    }
+    const producto = (await leerProductos()).find((p) => p.id === productoId);
     const stock = await guardarStockFranquicia(franquiciaId, productoId, contado);
-    const aviso = await incidenciaStock(sesion.email, "regularizacion", `Regularizó stock de franquicia a ${stock}.`);
+    const aviso = await incidenciaStockDetalle({
+      email: sesion.email,
+      tipo: baja ? "regularizacion" : "aumento_stock",
+      productoCodigo: producto?.codigo ?? productoId,
+      productoNombre: producto?.nombre ?? "Producto",
+      stockAnterior: anterior,
+      stockNuevo: stock,
+      motivo: motivo || (baja ? "Descuento de stock" : "Aumento de stock"),
+      destacada: baja,
+    });
     revalidar();
-    return { ok: `Stock de la franquicia: ${stock}.${aviso}` };
+    return { ok: `Stock de la franquicia: ${anterior} → ${stock}.${aviso}` };
+  }
+
+  const { leerProductos } = await import("@/lib/productos");
+  const productoPrevio = (await leerProductos()).find((p) => p.id === productoId);
+  if (!productoPrevio) return { error: "No encontramos ese producto." };
+  const antesNum = typeof productoPrevio.stock === "number" ? productoPrevio.stock : null;
+  const baja = antesNum != null && contado < antesNum;
+  const aumento = antesNum == null || contado > (antesNum ?? 0);
+  if ((baja || aumento) && motivo.length < 3) {
+    return {
+      error: baja
+        ? "Si descontás mercadería, el motivo de la incidencia es obligatorio."
+        : "Indicá el motivo del aumento de stock.",
+    };
   }
   const resultado = await regularizarStock({
-    productoId: texto(form, "productoId"),
-    contado: Number(String(form.get("contado") ?? "").replace(",", ".")),
+    productoId,
+    contado,
     empleado: sesion.nombre,
   });
   if ("error" in resultado) return { error: resultado.error };
   const { movimiento } = resultado;
   const antes = movimiento.anterior == null ? "sin control" : String(movimiento.anterior);
-  const sube = (movimiento.anterior ?? 0) < movimiento.nuevo;
-  const aviso = await incidenciaStock(
-    sesion.email,
-    sube ? "aumento_stock" : "regularizacion",
-    `${movimiento.codigo} ${movimiento.nombre}: stock de ${antes} a ${movimiento.nuevo}.`,
-  );
+  const aviso = await incidenciaStockDetalle({
+    email: sesion.email,
+    tipo: baja ? "regularizacion" : "aumento_stock",
+    productoCodigo: movimiento.codigo,
+    productoNombre: movimiento.nombre,
+    stockAnterior: movimiento.anterior,
+    stockNuevo: movimiento.nuevo,
+    motivo: motivo || (baja ? "Descuento de stock" : "Aumento de stock"),
+    destacada: baja,
+  });
   revalidar();
   return {
     ok: `${movimiento.codigo}: el stock pasó de ${antes} a ${movimiento.nuevo}.${aviso}`,
@@ -913,6 +955,42 @@ async function incidenciaStock(email: string, tipo: "regularizacion" | "aumento_
     empleado: usuario.nombre,
     tipo,
     detalle,
+  });
+  return reglasEmpleadoDe(usuario.reglasEmpleado).mostrarIncidencias
+    ? " Incidencia registrada."
+    : "";
+}
+
+async function incidenciaStockDetalle(datos: {
+  email: string;
+  tipo: "regularizacion" | "aumento_stock";
+  productoCodigo: string;
+  productoNombre: string;
+  stockAnterior: number | null;
+  stockNuevo: number;
+  motivo: string;
+  destacada?: boolean;
+}) {
+  const usuarios = await listarUsuarios();
+  const usuario = usuarios.find((u) => u.email === datos.email);
+  if (!usuario || usuario.rol === "admin") return "";
+  const antes = datos.stockAnterior == null ? "sin control" : String(datos.stockAnterior);
+  const detalle = [
+    `${datos.productoCodigo} ${datos.productoNombre}`,
+    `stock ${antes} → ${datos.stockNuevo}`,
+    `motivo: ${datos.motivo}`,
+  ].join(" · ");
+  await registrarIncidencia({
+    empleadoId: usuario.id,
+    empleado: usuario.nombre,
+    tipo: datos.tipo,
+    detalle,
+    productoCodigo: datos.productoCodigo,
+    productoNombre: datos.productoNombre,
+    stockAnterior: datos.stockAnterior,
+    stockNuevo: datos.stockNuevo,
+    motivo: datos.motivo,
+    destacada: datos.destacada === true,
   });
   return reglasEmpleadoDe(usuario.reglasEmpleado).mostrarIncidencias
     ? " Incidencia registrada."

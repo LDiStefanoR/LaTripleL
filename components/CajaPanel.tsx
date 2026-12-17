@@ -90,6 +90,8 @@ export type ProductoCaja = {
   precioOperador?: number | null;
   mostrarEnCaja: boolean;
   codigosBarra?: string[];
+  /** Foto del producto (ruta pública) si está cargada. */
+  imagen?: string;
 };
 
 const POR_PAGINA = 12;

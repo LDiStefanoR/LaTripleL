@@ -8,6 +8,14 @@ export type IncidenciaCaja = {
   empleado: string;
   tipo: "borro_linea" | "regularizacion" | "aumento_stock";
   detalle: string;
+  /** Datos estructurados de regularización de stock. */
+  productoCodigo?: string;
+  productoNombre?: string;
+  stockAnterior?: number | null;
+  stockNuevo?: number;
+  motivo?: string;
+  /** Baja de stock: se destaca en el panel de incidencias. */
+  destacada?: boolean;
 };
 
 export async function leerIncidencias() {
@@ -15,7 +23,9 @@ export async function leerIncidencias() {
   return Array.isArray(lista) ? lista : [];
 }
 
-export async function registrarIncidencia(datos: Omit<IncidenciaCaja, "id" | "creadoEn">) {
+export async function registrarIncidencia(
+  datos: Omit<IncidenciaCaja, "id" | "creadoEn">,
+) {
   const lista = await leerIncidencias();
   const item: IncidenciaCaja = {
     id: randomUUID(),
@@ -24,6 +34,12 @@ export async function registrarIncidencia(datos: Omit<IncidenciaCaja, "id" | "cr
     empleado: datos.empleado,
     tipo: datos.tipo,
     detalle: datos.detalle.trim(),
+    productoCodigo: datos.productoCodigo,
+    productoNombre: datos.productoNombre,
+    stockAnterior: datos.stockAnterior,
+    stockNuevo: datos.stockNuevo,
+    motivo: datos.motivo?.trim() || undefined,
+    destacada: datos.destacada === true,
   };
   lista.unshift(item);
   await escribirJsonData("incidencias.json", lista.slice(0, 400));
