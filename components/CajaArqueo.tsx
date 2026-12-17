@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { continuarTrasCambioUsuario, guardarArqueoCaja } from "@/app/acciones/turno";
 import { caja } from "@/components/caja-estilo";
 import { digitosMonto, formatoPesos, textoMonto } from "@/lib/format";
-import type { ArqueoCaja } from "@/lib/arqueo-caja";
+import type { ArqueoCaja } from "@/lib/arqueo-caja-modelo";
 
 export function CajaArqueo({
   tipo,

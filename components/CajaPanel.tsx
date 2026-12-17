@@ -13,7 +13,7 @@ import {
 import { guardarCostoMargenCaja, guardarMargenGananciaCaja, guardarPrecioPublicoCaja } from "@/app/acciones/deposito";
 import { registrarIncidenciaCaja } from "@/app/acciones/turno";
 import { CajaArqueo, HistorialArqueoCaja, PanelIncidencias } from "@/components/CajaArqueo";
-import { estadoCajaActual } from "@/lib/arqueo-caja";
+import { estadoCajaActual, type ArqueoCaja } from "@/lib/arqueo-caja-modelo";
 import { CajaCierre, type ComprobanteCaja, type PagoCierre } from "@/components/CajaCierre";
 import { salir } from "@/app/acciones/auth";
 import { ID_LINEA_ENVIO } from "@/lib/carrito";
@@ -24,7 +24,6 @@ import type { MedioPago } from "@/lib/medios-pago";
 import { diaArgentina, etiquetaFormaPago, fechaCaeTxt, fechaHoraVenta, nombreVisible } from "@/lib/venta-texto";
 import type { ComprobanteCompra } from "@/lib/deposito";
 import { RUBROS_EXTRACCION, type RetiroCaja } from "@/lib/retiros-caja-shared";
-import type { ArqueoCaja } from "@/lib/arqueo-caja";
 import type { IncidenciaCaja } from "@/lib/incidencias";
 import type { VentaCaja } from "@/lib/caja";
 import type { EntradaStock } from "@/lib/deposito";
