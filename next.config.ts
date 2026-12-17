@@ -35,6 +35,8 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "**.vtexassets.com" },
       { protocol: "https", hostname: "*.public.blob.vercel-storage.com" },
       { protocol: "https", hostname: "*.blob.vercel-storage.com" },
+      { protocol: "https", hostname: "drive.google.com" },
+      { protocol: "https", hostname: "lh3.googleusercontent.com" },
     ],
   },
   serverExternalPackages: [

@@ -122,10 +122,19 @@ function gruposPara(perfil: "local" | "franquicia" | "operador") {
   if (perfil === "operador") {
     return [
       {
-        titulo: "Franquicias",
+        titulo: "Rendimiento del local",
+        tipos: [
+          { id: "caja-dia" as const, texto: "Caja del día (local)" },
+          { id: "ventas" as const, texto: "Ventas del local" },
+          { id: "ventas-empleado" as const, texto: "Por empleado del local" },
+        ],
+      },
+      {
+        titulo: "Reventa a franquicias",
         tipos: [
           { id: "ventas-franquicia" as const, texto: "Lo vendido a franquicias" },
           { id: "pedidos-operador" as const, texto: "Pedidos recibidos" },
+          { id: "ganancia" as const, texto: "Ganancia de reventa" },
         ],
       },
       {
@@ -133,7 +142,6 @@ function gruposPara(perfil: "local" | "franquicia" | "operador") {
         tipos: [
           { id: "compras-proveedor" as const, texto: "Recepciones" },
           { id: "costo-ventas" as const, texto: "Costo de productos" },
-          { id: "ganancia" as const, texto: "Ganancia" },
           { id: "valor-stock" as const, texto: "Costo de mercadería" },
         ],
       },

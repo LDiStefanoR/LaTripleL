@@ -2143,7 +2143,7 @@ function MenuCaja({
               <TarjetaAccion
                 icono={<IconoListado />}
                 titulo="Listados"
-                detalle="Lo vendido a franquicias, costos y márgenes"
+                detalle="Rendimiento del local, reventa a franquicias y ganancia"
                 onClick={onListados}
               />
             )}
@@ -2157,74 +2157,115 @@ function MenuCaja({
   }
   if (esFranquiciada(rol)) {
     return (
-      <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
-        <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
-          <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Franquiciada Leila Heredia</p>
-          <p className="mt-2 font-display text-4xl font-bold italic leading-none">{BRAND_NAME}</p>
-          <p className="mt-3 text-sm text-white/80">Primera franquicia · Garay 1005</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
-          {puede("clientes") && <TarjetaAccion icono={<IconoCliente />} titulo="Clientes" detalle="Fichas, altas y compras" onClick={onClientes} />}
-          {puede("deudas") && onDeudas && <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Comprobantes en cuenta y cobros" onClick={onDeudas} />}
-          {puede("stock") && (
-            <TarjetaAccion
-              icono={<IconoStock />}
-              titulo="Stock"
-              detalle="Pedidos al operador, inventario y regularizar"
-              onClick={onStock}
+      <div className="fondo-local w-full">
+        <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
+          <div className="hero-local flex min-h-[20rem] flex-col items-center justify-end overflow-hidden rounded-3xl px-5 pb-8 pt-10 text-center text-white shadow-xl">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/recursos/logo.jpg"
+              alt={BRAND_NAME}
+              className="mb-4 h-28 w-28 rounded-2xl object-cover shadow-lg ring-2 ring-white/70"
             />
-          )}
-          {onEmpleados && <TarjetaAccion icono={<IconoCliente />} titulo="Empleados" detalle="Altas, bajas y permiso de cobrar deudas" onClick={onEmpleados} />}
-          {puede("listados") && (
-            <TarjetaAccion
-              icono={<IconoListado />}
-              titulo="Listados"
-              detalle="Tus ventas, pedidos al operador y gastos"
-              onClick={onListados}
-            />
-          )}
-          {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Regularizaciones y borrados de línea" onClick={onIncidencias} />}
-          {onExtracciones && <TarjetaAccion icono={<IconoDeuda />} titulo="Extracciones" detalle="Gastos del día: proveedores, uber, sueldos…" onClick={onExtracciones} />}
-          {onCierreCaja && (
-            <TarjetaAccion
-              icono={<IconoVenta />}
-              titulo="Cierre de caja"
-              detalle="Contar billetes, efectivo esperado y lo que dejás"
-              onClick={onCierreCaja}
-            />
-          )}
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Franquiciada Leila Heredia</p>
+            <p className="mt-2 font-display text-4xl font-bold italic leading-none drop-shadow-sm">{BRAND_NAME}</p>
+            <p className="mt-3 text-sm text-white/85">Primera franquicia · Garay 1005</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
+            {puede("stock") && (
+              <TarjetaAccion
+                icono={<IconoStock />}
+                titulo="Stock"
+                detalle="Pedir al operador, bajos de stock e inventario"
+                onClick={onStock}
+              />
+            )}
+            {puede("deudas") && onDeudas && <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Comprobantes en cuenta y cobros" onClick={onDeudas} />}
+            {puede("listados") && (
+              <TarjetaAccion
+                icono={<IconoListado />}
+                titulo="Listados"
+                detalle="Tus ventas, pedidos al operador y gastos"
+                onClick={onListados}
+              />
+            )}
+            {puede("mantenimiento") && onMantenimiento && (
+              <TarjetaAccion
+                icono={<IconoMantenimiento />}
+                titulo="Mantenimiento"
+                detalle="Clientes, productos y empleados del local"
+                onClick={onMantenimiento}
+              />
+            )}
+            {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Regularizaciones y borrados de línea" onClick={onIncidencias} />}
+            {onExtracciones && <TarjetaAccion icono={<IconoDeuda />} titulo="Extracciones" detalle="Gastos del día: proveedores, uber, sueldos…" onClick={onExtracciones} />}
+            {onCierreCaja && (
+              <TarjetaAccion
+                icono={<IconoVenta />}
+                titulo="Cierre de caja"
+                detalle="Contar billetes, efectivo esperado y lo que dejás"
+                onClick={onCierreCaja}
+              />
+            )}
+          </div>
         </div>
       </div>
     );
   }
   return (
-    <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
-      <div className="hero-glow flex flex-col items-center justify-center overflow-hidden rounded-3xl px-5 py-10 text-center text-white shadow-xl">
-        <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Minimarket</p>
-        <a
-          href={SITE_CATALOG_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-2 font-display text-4xl font-bold italic leading-none hover:underline"
-        >
-          {BRAND_NAME}
-        </a>
-        <p className="mt-3 text-sm text-white/80">Caja · Garay 1005</p>
-        <p className="mt-2 text-xs font-semibold tracking-wide text-white/70">Versión beta {APP_VERSION}</p>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
-        {puede("listados") && <TarjetaAccion icono={<IconoListado />} titulo="Listados" detalle="Ventas, stock y clientes" onClick={onListados} />}
-        {puede("stock") && <TarjetaAccion icono={<IconoStock />} titulo="Stock" detalle={onReposicion ? "Tu stock, sin proveedores" : "Pedidos, entrada e inventario"} onClick={onStock} />}
-        {onReposicion && <TarjetaAccion icono={<IconoPedido />} titulo="Pedir mercadería" detalle="Pedido por sección, sin ver proveedores" onClick={onReposicion} />}
-        {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Franquicias" detalle="Garay 1005 y las nuevas" onClick={onFranquicias} />}
-        {puede("clientes") && <TarjetaAccion icono={<IconoCliente />} titulo="Clientes" detalle="Fichas y altas" onClick={onClientes} />}
-        {puede("productos") && <TarjetaAccion icono={<IconoProducto />} titulo="Productos" detalle="Cargar y modificar" onClick={onProductos} />}
-        {puede("mantenimiento") && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Datos del local y tasas" onClick={onMantenimiento} />}
-        {puede("deudas") && onDeudas && <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Cuentas corrientes" onClick={onDeudas} />}
-        {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Borrados de caja y cambios de stock" onClick={onIncidencias} />}
-        {esAdmin && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos" detalle="Web, crédito y saldo" onClick={onPedidos} />}
+    <div className="fondo-local w-full">
+      <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
+        <div className="hero-local flex min-h-[20rem] flex-col items-center justify-end overflow-hidden rounded-3xl px-5 pb-8 pt-10 text-center text-white shadow-xl">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/recursos/logo.jpg"
+            alt={BRAND_NAME}
+            className="mb-4 h-28 w-28 rounded-2xl object-cover shadow-lg ring-2 ring-white/70"
+          />
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Minimarket</p>
+          <a
+            href={SITE_CATALOG_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 font-display text-4xl font-bold italic leading-none drop-shadow-sm hover:underline"
+          >
+            {BRAND_NAME}
+          </a>
+          <p className="mt-3 text-sm text-white/85">Caja · Garay 1005</p>
+          <p className="mt-2 text-xs font-semibold tracking-wide text-white/70">Versión beta {APP_VERSION}</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {puede("venta") && <TarjetaAccion icono={<IconoVenta />} titulo="Caja / Ventas" detalle="Cobrar en el local" onClick={onVenta} />}
+          {puede("listados") && <TarjetaAccion icono={<IconoListado />} titulo="Listados" detalle="Ventas, stock y clientes" onClick={onListados} />}
+          {puede("stock") && (
+            <TarjetaAccion
+              icono={<IconoStock />}
+              titulo="Stock"
+              detalle={onReposicion ? "Pedir al operador e inventario" : "Pedidos, entrada e inventario"}
+              onClick={onStock}
+            />
+          )}
+          {onReposicion && (
+            <TarjetaAccion
+              icono={<IconoPedido />}
+              titulo="Pedir mercadería"
+              detalle="Ticket al operador: bajos de stock y total estimado"
+              onClick={onReposicion}
+            />
+          )}
+          {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Franquicias" detalle="Garay 1005 y las nuevas" onClick={onFranquicias} />}
+          {puede("mantenimiento") && (
+            <TarjetaAccion
+              icono={<IconoMantenimiento />}
+              titulo="Mantenimiento"
+              detalle="Clientes, productos y datos del local"
+              onClick={onMantenimiento}
+            />
+          )}
+          {puede("deudas") && onDeudas && <TarjetaAccion icono={<IconoDeuda />} titulo="Deudas" detalle="Cuentas corrientes" onClick={onDeudas} />}
+          {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Borrados de caja y cambios de stock" onClick={onIncidencias} />}
+          {esAdmin && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos" detalle="Web, crédito y saldo" onClick={onPedidos} />}
+        </div>
       </div>
     </div>
   );

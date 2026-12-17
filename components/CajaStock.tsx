@@ -39,14 +39,21 @@ export function MenuStock({
     <section className="mx-auto max-w-5xl px-4 py-6">
       <p className={caja.kicker}>Depósito</p>
       <h2 className={caja.titulo}>Stock</h2>
+      {onPedidoCentral && (
+        <p className="mt-2 max-w-2xl text-sm text-neutral-600">
+          Lo principal es armar el ticket de pedido al operador: bajos de stock, por sección, con total estimado.
+        </p>
+      )}
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
         {onPedidoCentral && (
-          <TarjetaAccion
-            icono={<IconoPedido />}
-            titulo="Pedidos al operador"
-            detalle="Pedís mercadería al operador central y ves los precios que él te asigna"
-            onClick={onPedidoCentral}
-          />
+          <div className="sm:col-span-2">
+            <TarjetaAccion
+              icono={<IconoPedido />}
+              titulo="Pedir al operador"
+              detalle="Bajos de stock, búsqueda por código o nombre, cantidades y previsualización del total"
+              onClick={onPedidoCentral}
+            />
+          </div>
         )}
         {!ocultarProveedor && (
           <TarjetaAccion icono={<IconoPedido />} titulo="Pedido al proveedor" detalle="Armar y exportar el pedido" onClick={onPedido} />

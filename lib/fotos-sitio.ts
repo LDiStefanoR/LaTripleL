@@ -47,7 +47,50 @@ export async function guardarFotoSitio(opts: {
   const buffer = comprimida.buffer;
   const mime = comprimida.mime;
 
-  if (blobActivo() || process.env.VERCEL) {
+  // Prioridad: Google Drive (barato, carpeta de La Triple L / minitriplel) →
+  // disco local → Blob solo si Drive no está configurado.
+  if (driveFotosActivo()) {
+    try {
+      const subida = await subirFotoDrive({
+        carpeta: opts.carpeta,
+        nombre,
+        buffer,
+        mime,
+      });
+      if (subida && "url" in subida && subida.url) {
+        // Copia local de respaldo cuando el disco lo permite (dev / build).
+        const destRecursos = rutaLocal("recursos", opts.carpeta, nombre);
+        const destPublic = rutaLocal("public", opts.carpeta, nombre);
+        await fs.mkdir(path.dirname(destRecursos), { recursive: true }).catch(() => undefined);
+        await fs.mkdir(path.dirname(destPublic), { recursive: true }).catch(() => undefined);
+        await fs.writeFile(destRecursos, buffer).catch(() => undefined);
+        await fs.writeFile(destPublic, buffer).catch(() => undefined);
+        return subida.url;
+      }
+    } catch (error) {
+      console.error("[drive] No se pudo subir la foto", error);
+      if (process.env.VERCEL) {
+        throw error instanceof Error
+          ? error
+          : new Error("No se pudo guardar la foto en Google Drive.");
+      }
+    }
+  }
+
+  const destRecursos = rutaLocal("recursos", opts.carpeta, nombre);
+  const destPublic = rutaLocal("public", opts.carpeta, nombre);
+  try {
+    await fs.mkdir(path.dirname(destRecursos), { recursive: true });
+    await fs.mkdir(path.dirname(destPublic), { recursive: true });
+    await fs.writeFile(destRecursos, buffer);
+    await fs.writeFile(destPublic, buffer);
+  } catch (error) {
+    if (!driveFotosActivo()) {
+      console.error("[foto] disco local", error);
+    }
+  }
+
+  if (!driveFotosActivo() && (blobActivo() || process.env.VERCEL)) {
     try {
       const url = await subirFotoBlob(opts.carpeta, nombre, buffer, mime);
       if (url) return url;
@@ -58,26 +101,6 @@ export async function guardarFotoSitio(opts: {
           ? error
           : new Error("No se pudo guardar la foto en Vercel Blob.");
       }
-    }
-  }
-
-  const destRecursos = rutaLocal("recursos", opts.carpeta, nombre);
-  const destPublic = rutaLocal("public", opts.carpeta, nombre);
-  await fs.mkdir(path.dirname(destRecursos), { recursive: true });
-  await fs.mkdir(path.dirname(destPublic), { recursive: true });
-  await fs.writeFile(destRecursos, buffer);
-  await fs.writeFile(destPublic, buffer);
-
-  if (driveFotosActivo()) {
-    try {
-      await subirFotoDrive({
-        carpeta: opts.carpeta,
-        nombre,
-        buffer,
-        mime,
-      });
-    } catch (error) {
-      console.error("[drive] No se pudo subir la foto", error);
     }
   }
 
@@ -96,6 +119,10 @@ export async function borrarFotoSitioSiLibre(
     await borrarFotoBlob(ruta);
     return;
   }
+
+  // Fotos guardadas como enlace de Drive: no borramos el archivo remoto acá
+  // (el catálogo ya dejó de referenciarlo). El sync de Drive limpia huérfanos.
+  if (/drive\.google\.com/i.test(ruta)) return;
 
   const parsed = parsearRutaFoto(ruta);
   if (!parsed) return;

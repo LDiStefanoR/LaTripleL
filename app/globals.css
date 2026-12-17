@@ -130,3 +130,27 @@ body {
     radial-gradient(ellipse at 12% 0%, rgba(117, 170, 219, 0.2), transparent 42%),
     radial-gradient(ellipse at 92% 100%, rgba(198, 11, 30, 0.14), transparent 40%);
 }
+
+/* Local / franquicia: logo limpio sobre glow de marca. */
+.fondo-local {
+  min-height: 100%;
+  background:
+    radial-gradient(ellipse at 18% 0%, rgba(255, 186, 8, 0.16), transparent 42%),
+    radial-gradient(ellipse at 88% 100%, rgba(232, 93, 4, 0.12), transparent 46%),
+    linear-gradient(180deg, #faf7f2 0%, #f3eee6 100%);
+}
+
+.hero-local {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 50% 38%, rgba(255, 186, 8, 0.2), transparent 48%),
+    radial-gradient(ellipse at 14% 8%, rgba(232, 93, 4, 0.26), transparent 36%),
+    radial-gradient(ellipse at 90% 16%, rgba(220, 47, 2, 0.24), transparent 34%),
+    linear-gradient(165deg, #1a1a1a 0%, #0a0a0a 42%, #000000 100%);
+}
+
+.hero-local > * {
+  position: relative;
+  z-index: 1;
+}

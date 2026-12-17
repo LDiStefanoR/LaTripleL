@@ -40,9 +40,9 @@ export function permisosCajaDe(
 ): PermisoCaja[] {
   if (rol === "admin" || rol === "superadmin") return [...PERMISOS_CAJA];
   if (rol === "operador") return ["listados", "stock", "productos", "mantenimiento"];
-  // Franquiciada: opera el local (caja, clientes, deudas, stock y listados).
+  // Franquiciada: caja, stock (pedidos), deudas, listados y mantenimiento (clientes/productos/empleados).
   if (rol === "franquiciada" || rol === "franquiciado") {
-    return ["venta", "listados", "stock", "clientes", "deudas"];
+    return ["venta", "listados", "stock", "clientes", "productos", "mantenimiento", "deudas"];
   }
   const lista = !guardados
     ? [...BASE_CAJA]
@@ -50,7 +50,15 @@ export function permisosCajaDe(
   // Empleados de una franquicia operan el local: caja, clientes y deudas.
   // El cobro real de deudas se puede cortar con la regla "impedirCobrarDeudas".
   if (franquiciaId) {
-    const minimos: PermisoCaja[] = ["venta", "listados", "stock", "clientes", "deudas"];
+    const minimos: PermisoCaja[] = [
+      "venta",
+      "listados",
+      "stock",
+      "clientes",
+      "productos",
+      "mantenimiento",
+      "deudas",
+    ];
     return PERMISOS_CAJA.filter((permiso) => minimos.includes(permiso) || lista.includes(permiso));
   }
   return lista;

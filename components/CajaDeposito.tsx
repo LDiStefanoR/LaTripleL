@@ -362,6 +362,9 @@ export function CajaDeposito({
                 Empleados
               </button>
             )}
+            <button type="button" className={BOTON} onClick={() => setMant("clientes")}>
+              Clientes
+            </button>
             {!franquiciaId && (
               <button type="button" className={BOTON} onClick={() => setMant("pagos")}>
                 Medios de pago
@@ -374,11 +377,9 @@ export function CajaDeposito({
             )}
           </GrupoMant>
           <GrupoMant titulo="Productos">
-            {!franquiciaId && (
-              <button type="button" className={BOTON} onClick={() => setMant("productos")}>
-                Productos
-              </button>
-            )}
+            <button type="button" className={BOTON} onClick={() => setMant("productos")}>
+              Productos
+            </button>
             {!franquiciaId && (
               <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
                 Secciones

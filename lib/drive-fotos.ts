@@ -122,6 +122,24 @@ async function buscarArchivo(
   return data.files?.[0]?.id ?? null;
 }
 
+/** URL estable para mostrar la foto en el sitio (lectura pública con enlace). */
+export function urlFotoDrive(fileId: string) {
+  return `https://drive.google.com/uc?export=view&id=${fileId}`;
+}
+
+async function publicarLectura(drive: drive_v3.Drive, fileId: string) {
+  try {
+    await drive.permissions.create({
+      fileId,
+      requestBody: { role: "reader", type: "anyone" },
+      supportsAllDrives: true,
+    });
+  } catch (error) {
+    // Si la carpeta compartida ya es pública, o el dueño no permite, seguimos igual.
+    console.error("[drive] permiso lectura", error);
+  }
+}
+
 export async function subirFotoDrive(opts: {
   carpeta: CarpetaFotos;
   nombre: string;
@@ -141,7 +159,8 @@ export async function subirFotoDrive(opts: {
       media,
       supportsAllDrives: true,
     });
-    return { id: existente };
+    await publicarLectura(drive, existente);
+    return { id: existente, url: urlFotoDrive(existente) };
   }
   const creado = await drive.files.create({
     requestBody: { name: opts.nombre, parents: [carpetaId] },
@@ -149,7 +168,9 @@ export async function subirFotoDrive(opts: {
     fields: "id",
     supportsAllDrives: true,
   });
-  return { id: creado.data.id ?? "" };
+  const id = creado.data.id ?? "";
+  if (id) await publicarLectura(drive, id);
+  return { id, url: id ? urlFotoDrive(id) : undefined };
 }
 
 export async function borrarFotoDrive(carpeta: CarpetaFotos, nombre: string) {
