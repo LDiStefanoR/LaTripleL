@@ -871,25 +871,28 @@ export async function quitarMedioPagoCaja(form: FormData): Promise<EstadoDeposit
 export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await getSesion();
   if (sesion?.rol !== "admin" && sesion?.rol !== "operador" && sesion?.rol !== "superadmin" && !esFranquiciada(sesion?.rol)) {
-    return { error: "Solo el operador central o la franquiciada pueden cargar empleados." };
+    return { error: "No tenés permiso para cargar empleados." };
   }
   const nombre = texto(form, "nombre");
+  const usuario = texto(form, "usuario") || texto(form, "email");
   const telefono = texto(form, "telefono");
-  const mail = texto(form, "email");
   const pin = texto(form, "pin");
-  const digitos = telefono.replace(/\D/g, "");
+  const nota = texto(form, "nota");
+  if (nombre.length < 2) return { error: "Ingresá el nombre del empleado." };
+  if (!usuario) return { error: "Ingresá el usuario (mail o nombre de usuario)." };
   const errorPin = pinOPasswordValido(pin);
   if (errorPin) return { error: errorPin };
-  if (!mail.includes("@") && digitos.length < 8) {
-    return { error: "Ingresá un mail o un teléfono para que pueda entrar." };
-  }
+  const digitos = usuario.replace(/\D/g, "");
+  const email = usuario.includes("@")
+    ? usuario
+    : digitos.length >= 8 && usuario === digitos
+      ? `${digitos}@caja.latriplel`
+      : `${usuario.toLowerCase().replace(/\s+/g, ".")}@caja.latriplel`;
   const permisos = leerPermisosForm(form);
-  if (permisos.length < 1) return { error: "Elegí al menos una parte del menú de caja." };
-  const email = mail.includes("@") ? mail : `${digitos}@caja.latriplel`;
+  if (permisos.length < 1) return { error: "Elegí al menos un permiso del menú." };
   const pedido = String(form.get("rol") ?? "caja");
-  // Las franquiciadas se cargan solo desde Franquicias. Acá solo empleados de caja.
   if (pedido === "franquiciada" || pedido === "franquiciado" || pedido === "superadmin") {
-    return { error: "Las franquiciadas se cargan en Franquicias, no acá." };
+    return { error: "Ese tipo de usuario no se carga desde acá." };
   }
   const rol = "caja" as const;
   const dueno = (await listarUsuarios()).find((u) => u.email === sesion.email);
@@ -899,15 +902,16 @@ export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito
     nombre,
     password: pin,
     rol,
-    permisosCaja: rol === "caja" ? permisos : undefined,
+    permisosCaja: permisos,
     franquiciaId,
   });
   if ("error" in creado) return { error: creado.error };
   const perfil = await actualizarPerfilUsuario(creado.usuario.id, {
     nombre,
+    notaInterna: nota,
     perfil: {
       ...perfilMostrador({
-        telefono: digitos.length >= 8 ? telefono : "",
+        telefono: telefono || (digitos.length >= 8 ? usuario : ""),
         direccion: "Garay 1005",
         codigo: "",
         apellido: "",
@@ -919,9 +923,25 @@ export async function cargarEmpleadoCaja(form: FormData): Promise<EstadoDeposito
     },
   });
   if ("error" in perfil) return { error: perfil.error };
+  const bloqueados = permisos.includes("cobrar")
+    ? form.getAll("clienteBloqueado").map((valor) => String(valor)).filter(Boolean)
+    : [];
+  const reglas = await guardarReglasEmpleado(
+    creado.usuario.id,
+    reglasEmpleadoDe({
+      impedirCobrarDeudas: !permisos.includes("cobrar"),
+      impedirGenerarDeuda: !permisos.includes("generarDeuda"),
+      mostrarIncidencias: false,
+      puedeBorrarLinea: true,
+      puedeDescontarse: false,
+      clientePropioId: "",
+      clientesBloqueados: bloqueados,
+    }),
+  );
+  if ("error" in reglas) return { error: reglas.error };
   revalidar();
   return {
-    ok: `Cargamos a ${nombre} como caja. Entra con ${mail.includes("@") ? "el mail" : "el teléfono"} y el PIN.`,
+    ok: `Cargamos a ${nombre}. Entra con el usuario y la contraseña.`,
   };
 }
 
@@ -930,13 +950,11 @@ export async function borrarEmpleadoCaja(form: FormData): Promise<EstadoDeposito
   const id = texto(form, "id");
   const usuarios = await listarUsuarios();
   const usuario = usuarios.find((u) => u.id === id);
-  const dueno = usuarios.find((u) => u.email === sesion?.email);
-  const propia = esFranquiciada(sesion?.rol) && usuario?.rol === "caja" && usuario.franquiciaId === (dueno?.franquiciaId || dueno?.id);
+  const propia = esFranquiciada(sesion?.rol) && usuario?.rol === "caja";
   const delOperador =
-    (sesion?.rol === "admin" || sesion?.rol === "operador") &&
-    usuario?.rol === "caja" &&
-    !usuario.franquiciaId;
-  if (!propia && !delOperador) return { error: "No podés borrar ese empleado. Los de una franquicia solo los borra ella." };
+    (sesion?.rol === "admin" || sesion?.rol === "operador" || sesion?.rol === "superadmin") &&
+    usuario?.rol === "caja";
+  if (!propia && !delOperador) return { error: "No podés borrar ese empleado." };
   if (!usuario || usuario.rol !== "caja") {
     return { error: "Solo se puede borrar un empleado de caja." };
   }
@@ -1002,32 +1020,26 @@ export async function guardarPermisosEmpleadoCaja(form: FormData): Promise<Estad
   const id = texto(form, "id");
   const usuarios = await listarUsuarios();
   const actual = usuarios.find((u) => u.id === id);
-  const dueno = usuarios.find((u) => u.email === sesion?.email);
-  const propia = esFranquiciada(sesion?.rol) && actual?.rol === "caja" && actual.franquiciaId === (dueno?.franquiciaId || dueno?.id);
+  const propia = esFranquiciada(sesion?.rol) && actual?.rol === "caja";
   const delOperador =
-    (sesion?.rol === "admin" || sesion?.rol === "operador") &&
-    actual?.rol === "caja" &&
-    !actual.franquiciaId;
+    (sesion?.rol === "admin" || sesion?.rol === "operador" || sesion?.rol === "superadmin") &&
+    actual?.rol === "caja";
   if (!propia && !delOperador) {
-    return { error: "No podés editar ese empleado. Los de una franquicia solo los administra ella." };
+    return { error: "No podés editar ese empleado." };
   }
   if (!actual || actual.rol !== "caja") {
     return { error: "Solo se editan empleados de caja." };
   }
-  if (actual.rol === "caja") {
-    const permisos = leerPermisosForm(form);
-    const puedeDeudas = form.get("puedeCobrarDeudas") === "1";
-    const conDeudas = puedeDeudas
-      ? Array.from(new Set([...permisos, "deudas" as const]))
-      : permisos.filter((p) => p !== "deudas");
-    const resultado = await guardarPermisosCaja(id, conDeudas);
-    if ("error" in resultado) return { error: resultado.error };
-  }
+  const permisos = leerPermisosForm(form);
+  if (permisos.length < 1) return { error: "Elegí al menos un permiso." };
+  const resultado = await guardarPermisosCaja(id, permisos);
+  if ("error" in resultado) return { error: resultado.error };
   const nombre = texto(form, "nombre");
   const telefono = texto(form, "telefono");
-  const mail = texto(form, "email");
+  const usuario = texto(form, "usuario") || texto(form, "email");
   const pin = texto(form, "pin");
-  if (nombre.length >= 2 || telefono) {
+  const nota = texto(form, "nota");
+  if (nombre.length >= 2 || telefono || nota) {
     const base = actual.perfil ?? perfilMostrador({
       telefono,
       direccion: "Garay 1005",
@@ -1038,34 +1050,40 @@ export async function guardarPermisosEmpleadoCaja(form: FormData): Promise<Estad
     });
     const perfil = await actualizarPerfilUsuario(id, {
       nombre: nombre.length >= 2 ? nombre : actual.nombre,
+      ...(nota !== undefined ? { notaInterna: nota } : {}),
       perfil: { ...base, telefono: telefono || base.telefono },
     });
     if ("error" in perfil) return { error: perfil.error };
   }
-  const digitos = telefono.replace(/\D/g, "");
-  if (!mail.includes("@") && actual?.email.endsWith("@caja.latriplel") && digitos.length >= 8) {
-    const nuevo = `${digitos}@caja.latriplel`;
-    if (nuevo !== actual.email) {
-      const cambio = await cambiarEmailUsuario(id, nuevo);
+  if (usuario) {
+    const digitos = usuario.replace(/\D/g, "");
+    const email = usuario.includes("@")
+      ? usuario
+      : digitos.length >= 8 && usuario === digitos
+        ? `${digitos}@caja.latriplel`
+        : `${usuario.toLowerCase().replace(/\s+/g, ".")}@caja.latriplel`;
+    if (email !== actual.email) {
+      const cambio = await cambiarEmailUsuario(id, email);
       if ("error" in cambio) return { error: cambio.error };
     }
-  }
-  if (mail.includes("@") && mail !== actual.email) {
-    const cambio = await cambiarEmailUsuario(id, mail);
-    if ("error" in cambio) return { error: cambio.error };
   }
   if (pin.trim()) {
     const clave = await cambiarPasswordUsuario(id, pin.trim());
     if ("error" in clave) return { error: clave.error };
   }
-  const reglas = await guardarReglasEmpleado(id, reglasEmpleadoDe({
-    impedirCobrarDeudas: form.get("puedeCobrarDeudas") !== "1",
-    mostrarIncidencias: form.get("mostrarIncidencias") === "1",
-    puedeBorrarLinea: form.get("puedeBorrarLinea") === "1",
-    puedeDescontarse: form.get("puedeDescontarse") === "1",
-    clientePropioId: String(form.get("clientePropio") ?? ""),
-    clientesBloqueados: form.getAll("clienteBloqueado").map((valor) => String(valor)),
-  }));
+  const previas = reglasEmpleadoDe(actual.reglasEmpleado);
+  const bloqueados = permisos.includes("cobrar")
+    ? form.getAll("clienteBloqueado").map((valor) => String(valor)).filter(Boolean)
+    : [];
+  const reglas = await guardarReglasEmpleado(
+    id,
+    reglasEmpleadoDe({
+      ...previas,
+      impedirCobrarDeudas: !permisos.includes("cobrar"),
+      impedirGenerarDeuda: !permisos.includes("generarDeuda"),
+      clientesBloqueados: bloqueados,
+    }),
+  );
   if ("error" in reglas) return { error: reglas.error };
   revalidar();
   return { ok: `Actualizamos a ${nombre || actual.nombre}: usuario, clave y permisos.` };

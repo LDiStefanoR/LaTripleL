@@ -1,12 +1,14 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { adminPagoParcial } from "@/app/acciones/cuenta-admin";
+import { anularVenta, devolverVenta } from "@/app/acciones/caja";
 import { caja } from "@/components/caja-estilo";
 import type { DeudaCaja } from "@/components/CajaDeposito";
-import { digitosMonto, formatoPesos, textoMonto } from "@/lib/format";
-import type { ResumenCliente } from "@/types/cuenta";
+import type { VentaCaja } from "@/lib/caja";
+import { digitosMonto, formatoPesos, nombreVitrina, textoMonto } from "@/lib/format";
+import type { ResumenCliente, TicketDeuda } from "@/types/cuenta";
 
 function totalDeuda(d: { debe: number; interes?: number }) {
   return d.debe + (d.interes || 0);
@@ -138,13 +140,331 @@ function deudaDesdeResumen(r: ResumenCliente): DeudaCaja {
   };
 }
 
+function ventaDeTicket(ticket: TicketDeuda, ventas: VentaCaja[], cliente: ResumenCliente["cliente"]) {
+  const nro = String(ticket.numero ?? "").trim();
+  const porId = ventas.find((v) => v.id === ticket.id);
+  if (porId) return porId;
+  if (nro) {
+    const porNro = ventas.find((v) => String(v.numero) === nro && (v.clienteId === cliente.id || !v.clienteId));
+    if (porNro) return porNro;
+    const porNroNombre = ventas.find(
+      (v) => String(v.numero) === nro && v.cliente.trim().toLowerCase() === cliente.nombre.trim().toLowerCase(),
+    );
+    if (porNroNombre) return porNroNombre;
+  }
+  return null;
+}
+
+type PasoDetalle = "detalle" | "anular-historial" | "anular-stock" | "nc-historial" | "nc-stock";
+
+function DetalleFacturaDeuda({
+  venta,
+  ticket,
+  onCerrar,
+  onHecho,
+}: {
+  venta: VentaCaja;
+  ticket?: TicketDeuda | null;
+  onCerrar: () => void;
+  onHecho: (mensaje: string) => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  const [paso, setPaso] = useState<PasoDetalle>("detalle");
+  const [afectarListados, setAfectarListados] = useState(true);
+  const [pending, start] = useTransition();
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    function cerrar(e: MouseEvent) {
+      const t = e.target as HTMLElement | null;
+      if (!t?.closest("[data-menu-factura]")) setMenu(false);
+    }
+    document.addEventListener("click", cerrar);
+    return () => document.removeEventListener("click", cerrar);
+  }, []);
+
+  const notas = venta.devoluciones ?? [];
+  const conCae = Boolean(venta.fiscal?.cae);
+
+  function ejecutarAnular(reponerStock: boolean, listados: boolean) {
+    const data = new FormData();
+    data.set("id", venta.id);
+    data.set("reponerStock", reponerStock ? "1" : "0");
+    data.set("afectarListados", listados ? "1" : "0");
+    data.set("soloHoy", "0");
+    setError("");
+    start(async () => {
+      const r = await anularVenta(data);
+      if (r?.error) {
+        setError(r.error);
+        setPaso("detalle");
+        return;
+      }
+      onHecho(r?.ok || `Factura ${venta.numero} anulada.`);
+    });
+  }
+
+  function ejecutarNotaCredito(reponerStock: boolean, listados: boolean) {
+    const items = venta.lineas.map((l) => {
+      const ya = (venta.devoluciones ?? []).reduce((s, d) => {
+        for (const x of d.lineas) if (x.productoId === l.productoId) s += x.cantidad;
+        return s;
+      }, 0);
+      return { productoId: l.productoId, cantidad: Math.max(0, l.cantidad - ya) };
+    }).filter((i) => i.cantidad > 0);
+    if (items.length === 0) {
+      setError("Ese comprobante ya está completamente devuelto.");
+      setPaso("detalle");
+      return;
+    }
+    const data = new FormData();
+    data.set("ventaId", venta.id);
+    data.set("reponerStock", reponerStock ? "1" : "0");
+    data.set("afectarListados", listados ? "1" : "0");
+    data.set("cancelarDeuda", "1");
+    data.set("items", JSON.stringify(items));
+    setError("");
+    start(async () => {
+      const r = await devolverVenta(data);
+      if (r?.error) {
+        setError(r.error);
+        setPaso("detalle");
+        return;
+      }
+      onHecho(r?.ok || `Nota de crédito emitida para la factura ${venta.numero}.`);
+    });
+  }
+
+  if (paso === "anular-historial" || paso === "nc-historial") {
+    const esNc = paso === "nc-historial";
+    return (
+      <section className="mx-auto max-w-3xl px-1 py-2">
+        <p className={caja.kicker}>{esNc ? "Nota de crédito" : "Anular factura"}</p>
+        <h2 className="font-display text-3xl font-bold">Factura {venta.numero}</h2>
+        <p className="mt-3 text-sm font-semibold text-neutral-800">
+          ¿Esta anulación debe modificar el historial de movimientos y las ganancias del local?
+        </p>
+        <p className="mt-1 text-sm text-neutral-600">
+          Si decís que no, el comprobante queda anulado en amarillo pero los listados de ganancia conservan la venta
+          original.
+        </p>
+        {esNc && conCae && (
+          <p className="mt-2 text-sm text-neutral-600">
+            Se emite la nota de crédito electrónica en ARCA vinculada al CAE {venta.fiscal?.cae}.
+          </p>
+        )}
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={pending}
+            className={caja.primario}
+            onClick={() => {
+              setAfectarListados(true);
+              setPaso(esNc ? "nc-stock" : "anular-stock");
+            }}
+          >
+            Sí, modificar historial y ganancias
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            className={caja.boton}
+            onClick={() => {
+              setAfectarListados(false);
+              setPaso(esNc ? "nc-stock" : "anular-stock");
+            }}
+          >
+            No, conservar en listados
+          </button>
+        </div>
+        <button type="button" className={`${caja.boton} mt-4`} onClick={() => setPaso("detalle")}>
+          Volver
+        </button>
+      </section>
+    );
+  }
+
+  if (paso === "anular-stock" || paso === "nc-stock") {
+    const esNc = paso === "nc-stock";
+    return (
+      <section className="mx-auto max-w-3xl px-1 py-2">
+        <p className={caja.kicker}>{esNc ? "Nota de crédito" : "Anular factura"}</p>
+        <h2 className="font-display text-3xl font-bold">Factura {venta.numero}</h2>
+        <p className="mt-3 text-sm font-semibold text-neutral-800">¿Devolvemos el stock a su lugar?</p>
+        <p className="mt-1 text-sm text-neutral-600">
+          Historial/ganancias: {afectarListados ? "se modifican" : "se conservan en listados"}.
+        </p>
+        {error && <p className={`${caja.avisoErrorPlano} mt-3`}>{error}</p>}
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            disabled={pending}
+            className="min-h-24 rounded-2xl border-2 border-emerald-500 bg-emerald-50 px-4 py-3 text-left"
+            onClick={() => (esNc ? ejecutarNotaCredito(true, afectarListados) : ejecutarAnular(true, afectarListados))}
+          >
+            <span className="block font-display text-lg font-bold text-emerald-900">Sí, devolver stock</span>
+            <span className="text-sm text-emerald-800">Las unidades vuelven al inventario.</span>
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            className="min-h-24 rounded-2xl border-2 border-neutral-300 bg-white px-4 py-3 text-left"
+            onClick={() => (esNc ? ejecutarNotaCredito(false, afectarListados) : ejecutarAnular(false, afectarListados))}
+          >
+            <span className="block font-display text-lg font-bold text-neutral-900">No tocar stock</span>
+            <span className="text-sm text-neutral-600">Solo anula / emite el comprobante cancelatorio.</span>
+          </button>
+        </div>
+        {pending && <p className="mt-3 text-sm font-bold text-neutral-600">Procesando…</p>}
+        <button
+          type="button"
+          className={`${caja.boton} mt-4`}
+          onClick={() => setPaso(esNc ? "nc-historial" : "anular-historial")}
+        >
+          Volver
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mx-auto max-w-3xl px-1 py-2">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className={caja.kicker}>Detalle del comprobante</p>
+          <h2 className="font-display text-3xl font-bold">Factura {venta.numero}</h2>
+          <p className="mt-1 text-sm text-neutral-600">
+            {venta.cliente} · {venta.creadoEn.slice(0, 10)} · {venta.formaPago}
+            {ticket?.debe ? ` · deuda ${formatoPesos(ticket.debe)}` : ""}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="relative" data-menu-factura>
+            <button
+              type="button"
+              className={`${caja.boton} px-3`}
+              aria-label="Más acciones"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenu((v) => !v);
+              }}
+            >
+              ⋮
+            </button>
+            {menu && !venta.anulada && (
+              <div className="absolute right-0 z-20 mt-1 min-w-[14rem] overflow-hidden rounded-xl border border-neutral-200 bg-white py-1 shadow-lg">
+                <button
+                  type="button"
+                  className="block w-full px-3 py-2 text-left text-sm font-bold text-red-800 hover:bg-red-50"
+                  onClick={() => {
+                    setMenu(false);
+                    setPaso("anular-historial");
+                  }}
+                >
+                  Anular factura
+                </button>
+                <button
+                  type="button"
+                  className="block w-full px-3 py-2 text-left text-sm font-bold text-neutral-900 hover:bg-movipack/5"
+                  onClick={() => {
+                    setMenu(false);
+                    setPaso("nc-historial");
+                  }}
+                >
+                  Nota de crédito
+                  {conCae ? " · ARCA" : ""}
+                </button>
+              </div>
+            )}
+          </div>
+          <button type="button" className={caja.boton} onClick={onCerrar}>
+            Volver
+          </button>
+        </div>
+      </div>
+
+      {venta.anulada && (
+        <p className="mt-3 rounded-xl border border-amber-300 bg-[#FFF6C8] px-3 py-2 text-sm font-black uppercase tracking-wide text-amber-950">
+          Anulado
+          {venta.conservarEnListados ? " · conservada en listados de ganancia" : ""}
+        </p>
+      )}
+      {error && <p className={`${caja.avisoErrorPlano} mt-3`}>{error}</p>}
+
+      <ul className="mt-4 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        {venta.lineas.map((l) => (
+          <li
+            key={`${venta.id}-${l.productoId}`}
+            className="flex justify-between gap-3 border-b border-neutral-100 px-4 py-3 text-sm last:border-0"
+          >
+            <span>
+              <span className="font-bold">
+                {l.cantidad} × {nombreVitrina(l.nombre)}
+              </span>
+              <span className="block text-xs text-neutral-500">Cód. {l.codigo}</span>
+            </span>
+            <span className="text-right font-bold">
+              {formatoPesos(l.precio * l.cantidad)}
+              <span className="block text-xs font-semibold text-neutral-500">{formatoPesos(l.precio)} c/u</span>
+            </span>
+          </li>
+        ))}
+        <li className="flex justify-between bg-neutral-50 px-4 py-3 text-sm font-black">
+          <span>Total</span>
+          <span className="text-movipack">{formatoPesos(venta.total)}</span>
+        </li>
+      </ul>
+
+      {venta.fiscal?.cae && (
+        <p className="mt-3 text-xs font-semibold text-neutral-600">
+          CAE {venta.fiscal.cae}
+          {venta.fiscal.numeroTxt ? ` · ${venta.fiscal.numeroTxt}` : ""}
+        </p>
+      )}
+
+      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        <a
+          href={`/caja/comprobante/${venta.id}?formato=a4`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`${caja.boton} flex h-12 items-center justify-center`}
+        >
+          Descargar comprobante original
+        </a>
+        <a
+          href={`/caja/comprobante/${venta.id}?formato=ticket`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`${caja.boton} flex h-12 items-center justify-center`}
+        >
+          Reimprimir ticket
+        </a>
+        {notas.map((dev) => (
+          <a
+            key={dev.id}
+            href={`/caja/comprobante/${venta.id}?formato=a4&nota=${dev.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${caja.boton} flex h-12 items-center justify-center sm:col-span-2`}
+          >
+            Descargar nota de crédito / cancelatorio {formatoPesos(dev.total)}
+            {dev.fiscal?.cae ? ` · CAE ${dev.fiscal.cae}` : ""}
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function CajaDeudasPanel({
   resumenes,
+  ventas = [],
   puedeCobrar = false,
   clienteInicialId = null,
   onVolver,
 }: {
   resumenes: ResumenCliente[];
+  ventas?: VentaCaja[];
   puedeCobrar?: boolean;
   clienteInicialId?: string | null;
   onVolver: () => void;
@@ -152,6 +472,7 @@ export function CajaDeudasPanel({
   const router = useRouter();
   const [q, setQ] = useState("");
   const [abiertoId, setAbiertoId] = useState<string | null>(clienteInicialId);
+  const [facturaId, setFacturaId] = useState<string | null>(null);
   const [cobro, setCobro] = useState<DeudaCaja | null>(null);
   const [aviso, setAviso] = useState("");
 
@@ -174,6 +495,53 @@ export function CajaDeudasPanel({
 
   const abierto = abiertoId ? resumenes.find((r) => r.cliente.id === abiertoId) : null;
   const totalLista = conDeuda.reduce((s, r) => s + r.saldoTotal, 0);
+
+  const comprobantes = useMemo(() => {
+    if (!abierto) return [] as { key: string; ticket?: TicketDeuda; venta: VentaCaja }[];
+    const vistos = new Set<string>();
+    const filas: { key: string; ticket?: TicketDeuda; venta: VentaCaja }[] = [];
+    for (const t of abierto.ticketsVigentes) {
+      const venta = ventaDeTicket(t, ventas, abierto.cliente);
+      if (!venta) continue;
+      vistos.add(venta.id);
+      filas.push({ key: venta.id, ticket: t, venta });
+    }
+    for (const t of abierto.ticketsPagados ?? []) {
+      const venta = ventaDeTicket(t, ventas, abierto.cliente);
+      if (!venta || vistos.has(venta.id)) continue;
+      vistos.add(venta.id);
+      filas.push({ key: venta.id, ticket: t, venta });
+    }
+    const nombre = abierto.cliente.nombre.trim().toLowerCase();
+    for (const v of ventas) {
+      if (vistos.has(v.id)) continue;
+      const mismo =
+        (v.clienteId && v.clienteId === abierto.cliente.id) ||
+        (nombre.length > 1 && v.cliente.trim().toLowerCase() === nombre);
+      if (!mismo) continue;
+      if (!v.anulada && !/deuda/i.test(v.formaPago)) continue;
+      vistos.add(v.id);
+      filas.push({ key: v.id, venta: v });
+    }
+    return filas.sort((a, b) => b.venta.creadoEn.localeCompare(a.venta.creadoEn));
+  }, [abierto, ventas]);
+
+  const factura = facturaId ? comprobantes.find((c) => c.venta.id === facturaId) : null;
+
+  if (factura) {
+    return (
+      <DetalleFacturaDeuda
+        venta={factura.venta}
+        ticket={factura.ticket}
+        onCerrar={() => setFacturaId(null)}
+        onHecho={(mensaje) => {
+          setAviso(mensaje);
+          setFacturaId(null);
+          router.refresh();
+        }}
+      />
+    );
+  }
 
   if (abierto) {
     const deuda = deudaDesdeResumen(abierto);
@@ -202,37 +570,47 @@ export function CajaDeudasPanel({
             {abierto.ticketsVigentes.length === 1 ? "comprobante" : "comprobantes"}
           </p>
           {puedeCobrar && (
-            <button
-              type="button"
-              className={`${caja.primario} mt-3`}
-              onClick={() => setCobro(deuda)}
-            >
+            <button type="button" className={`${caja.primario} mt-3`} onClick={() => setCobro(deuda)}>
               Cobrar / imputar importe
             </button>
           )}
         </div>
 
-        <h3 className="mt-6 font-display text-xl font-bold">Comprobantes en cuenta</h3>
+        <h3 className="mt-6 font-display text-xl font-bold">Comprobantes</h3>
         <ul className="mt-2 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-          {abierto.ticketsVigentes.length === 0 && (
-            <li className="px-4 py-4 text-sm text-neutral-600">Sin comprobantes vigentes.</li>
+          {comprobantes.length === 0 && (
+            <li className="px-4 py-4 text-sm text-neutral-600">Sin comprobantes vinculados.</li>
           )}
-          {abierto.ticketsVigentes.map((t) => (
-            <li
-              key={t.id}
-              className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 px-4 py-3 text-sm last:border-0"
-            >
-              <span>
-                <span className="font-bold">{t.numero ? `Factura ${t.numero}` : "Ticket"}</span>
-                <span className="text-neutral-500">
-                  {" · "}
-                  {t.fecha}
-                  {t.descripcion ? ` · ${t.descripcion}` : ""}
-                </span>
-              </span>
-              <span className="font-bold">{formatoPesos(t.debe)}</span>
-            </li>
-          ))}
+          {comprobantes.map(({ key, ticket, venta }) => {
+            const anulada = Boolean(venta.anulada);
+            return (
+              <li key={key} className="border-b border-neutral-100 last:border-0">
+                <button
+                  type="button"
+                  onClick={() => setFacturaId(venta.id)}
+                  className={`flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left text-sm transition hover:brightness-95 ${
+                    anulada ? "bg-[#FFF6C8]" : "bg-white hover:bg-movipack/5"
+                  }`}
+                >
+                  <span>
+                    <span className="font-bold">
+                      Factura {venta.numero}
+                      {anulada ? " · ANULADO" : ""}
+                    </span>
+                    <span className="text-neutral-500">
+                      {" · "}
+                      {venta.creadoEn.slice(0, 10)}
+                      {ticket?.descripcion ? ` · ${ticket.descripcion}` : ""}
+                      {venta.fiscal?.cae ? " · CAE" : ""}
+                    </span>
+                  </span>
+                  <span className="font-bold">
+                    {ticket ? formatoPesos(ticket.debe) : formatoPesos(venta.total)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
 
         {abierto.pagos.filter((p) => p.estado === "confirmado").length > 0 && (

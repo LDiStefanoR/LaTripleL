@@ -2,7 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { actualizarFranquicia, guardarFranquicia, guardarRecepcionFranquicia, leerFranquicias } from "@/lib/franquicias";
-import { cotizarPedidoFranquicia, crearPedidoFranquicia, leerPedidosFranquicia } from "@/lib/pedidos-franquicia";
+import {
+  cotizarPedidoFranquicia,
+  crearPedidoFranquicia,
+  leerPedidosFranquicia,
+  recepcionarPedidoFranquicia,
+} from "@/lib/pedidos-franquicia";
 import { esFranquiciada, esSuperAdmin, puedeAdministrarFranquicias } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
 import { crearUsuarioAdmin, listarUsuarios } from "@/lib/usuarios";
@@ -69,16 +74,40 @@ export async function cotizarFranquicia(form: FormData): Promise<EstadoFranquici
   if ("error" in resultado) return { error: resultado.error };
   revalidatePath("/caja");
   return {
-    ok:
-      resultado.estado === "entregado"
-        ? `Pedido ${resultado.numero} cotizado y sumado al stock de la franquicia.`
-        : `Pedido ${resultado.numero} cotizado.`,
+    ok: `Pedido ${resultado.numero} cotizado. La franquicia confirma la entrada en Entrada de stock.`,
+  };
+}
+
+export async function recepcionarPedidoFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
+  const quien = await franquiciaDeSesion();
+  if (!quien?.franquiciaId) return { error: "Solo el local puede confirmar la recepción." };
+  let lineas: { productoId?: string; recibido?: number; precioVenta?: number }[] = [];
+  try {
+    lineas = JSON.parse(String(form.get("lineas") ?? "[]"));
+  } catch {
+    return { error: "No se pudo leer la recepción." };
+  }
+  const resultado = await recepcionarPedidoFranquicia({
+    id: String(form.get("id") ?? ""),
+    franquiciaId: quien.franquiciaId,
+    lineas: lineas.map((l) => ({
+      productoId: String(l.productoId ?? ""),
+      recibido: Number(l.recibido) || 0,
+      precioVenta: Number(l.precioVenta) || 0,
+    })),
+  });
+  if ("error" in resultado) return { error: resultado.error };
+  revalidatePath("/caja");
+  const etiqueta =
+    resultado.estado === "recibido" ? "recibido completo" : resultado.estado === "parcial" ? "parcial" : "actualizado";
+  return {
+    ok: `Pedido ${resultado.numero} ${etiqueta}. Entraron ${resultado.unidades} u. al stock.`,
   };
 }
 
 export async function crearFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central carga franquiciadas." };
+  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central carga otros locales." };
   const nombre = String(form.get("nombre") ?? "").trim();
   const titular = String(form.get("titular") ?? "").trim();
   const direccion = String(form.get("direccion") ?? "").trim();
@@ -86,10 +115,10 @@ export async function crearFranquiciaCaja(form: FormData): Promise<EstadoFranqui
   const pin = String(form.get("pin") ?? "").trim();
   const mail = String(form.get("email") ?? "").trim();
   const digitos = telefono.replace(/\D/g, "");
-  if (nombre.length < 2) return { error: "Ingresá el nombre de la franquicia." };
-  if (titular.length < 2) return { error: "Ingresá quién es el franquiciado." };
+  if (nombre.length < 2) return { error: "Ingresá el nombre del local." };
+  if (titular.length < 2) return { error: "Ingresá el nombre del responsable." };
   const email = mail.includes("@") ? mail : digitos.length >= 8 ? `${digitos}@caja.latriplel` : "";
-  if (!email.includes("@")) return { error: "Ingresá un mail o un teléfono del franquiciado." };
+  if (!email.includes("@")) return { error: "Ingresá un mail o un teléfono del responsable." };
   const creado = await crearUsuarioAdmin({
     email,
     nombre: titular,
@@ -112,7 +141,7 @@ export async function crearFranquiciaCaja(form: FormData): Promise<EstadoFranqui
 
 export async function actualizarFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central modifica franquiciadas." };
+  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central modifica otros locales." };
   const resultado = await actualizarFranquicia(String(form.get("id") ?? ""), {
     nombre: String(form.get("nombre") ?? ""),
     direccion: String(form.get("direccion") ?? ""),
@@ -126,7 +155,7 @@ export async function actualizarFranquiciaCaja(form: FormData): Promise<EstadoFr
 
 export async function guardarRecepcionFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
   const sesion = await getSesion();
-  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central activa o pausa una franquiciada." };
+  if (!puedeAdministrarFranquicias(sesion?.rol)) return { error: "Solo el operador central activa o pausa un local." };
   const resultado = await guardarRecepcionFranquicia(String(form.get("id") ?? ""), form.get("recibe") === "1");
   if ("error" in resultado) return { error: resultado.error };
   revalidatePath("/caja");

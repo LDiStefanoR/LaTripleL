@@ -8,11 +8,17 @@ import {
   crearFranquiciaCaja,
   guardarRecepcionFranquiciaCaja,
   pedirMercaderiaFranquicia,
+  recepcionarPedidoFranquiciaCaja,
 } from "@/app/acciones/franquicia";
 import type { FranquiciaLocal } from "@/lib/franquicias";
 import { caja } from "@/components/caja-estilo";
-import { formatoPesos, nombreVitrina } from "@/lib/format";
-import type { PedidoFranquicia } from "@/lib/pedidos-franquicia";
+import type { ProductoCaja } from "@/components/CajaPanel";
+import { digitosMonto, formatoPesos, nombreVitrina, textoMonto } from "@/lib/format";
+import {
+  etiquetaEstadoPedidoFranquicia,
+  recibidoLineaFranquicia,
+  type PedidoFranquicia,
+} from "@/lib/pedidos-franquicia-modelo";
 import type { Proveedor } from "@/lib/deposito";
 
 type ProductoPedido = {
@@ -372,11 +378,12 @@ export function PedidoFranquiciaPanel({
               <li key={p.id} className="rounded-2xl border border-neutral-200 bg-white px-3 py-2">
                 <p className="font-bold">
                   Pedido {p.numero} ·{" "}
+                  {etiquetaEstadoPedidoFranquicia(p.estado)}
                   {p.estado === "armado"
-                    ? "en el operador"
+                    ? " · en el operador"
                     : p.estado === "cotizado"
-                      ? "con precio"
-                      : "entregado"}
+                      ? " · con precio"
+                      : ""}
                 </p>
                 <p className="text-neutral-600">
                   {p.lineas
@@ -550,9 +557,9 @@ export function AdminFranquicias({
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
       <p className={caja.kicker}>Operador central</p>
-      <h2 className="font-display text-3xl font-bold">Franquiciadas</h2>
+      <h2 className="font-display text-3xl font-bold">Otros locales</h2>
       <p className="mt-2 text-sm text-neutral-600">
-        Acá cargás franquiciadas nuevas, editás datos y las activás o pausás. Sus empleados los carga cada una; vos no los ves ni los administrás.
+        Acá cargás locales nuevos, editás datos y los activás o pausás.
       </p>
       <form
         className="mt-4 grid gap-2 rounded-2xl border border-neutral-200 bg-white p-4 sm:grid-cols-2"
@@ -572,7 +579,7 @@ export function AdminFranquicias({
         }}
       >
         <label className="text-sm font-bold">Nombre de la franquicia<input name="nombre" required className={`${caja.campo} mt-1`} /></label>
-        <label className="text-sm font-bold">Franquiciado<input name="titular" required className={`${caja.campo} mt-1`} /></label>
+        <label className="text-sm font-bold">Titular<input name="titular" required className={`${caja.campo} mt-1`} /></label>
         <label className="text-sm font-bold">Dirección<input name="direccion" className={`${caja.campo} mt-1`} /></label>
         <label className="text-sm font-bold">Teléfono<input name="telefono" className={`${caja.campo} mt-1`} /></label>
         <label className="text-sm font-bold">Mail<input name="email" className={`${caja.campo} mt-1`} /></label>
@@ -646,7 +653,7 @@ export function AdminFranquicias({
       </ul>
       <h3 className="mt-8 font-display text-2xl font-bold">Pedidos que llegaron</h3>
       <p className="mt-2 text-sm text-neutral-600">
-        Ponés el precio de reventa. Al entregar, la mercadería entra en el stock de esa franquicia.
+        Ponés el precio de costo a la franquicia. Ella confirma en Entrada de stock cuánto recibió y el precio de venta.
       </p>
       {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
       <ul className="mt-4 space-y-4">
@@ -680,13 +687,13 @@ export function AdminFranquicias({
                 </li>
               ))}
             </ul>
-            {pedido.estado !== "entregado" && (
+            {pedido.estado !== "recibido" && pedido.estado !== "entregado" && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <button type="button" disabled={pending} className={caja.boton} onClick={() => guardar(pedido, false)}>
                   Guardar precios
                 </button>
                 <button type="button" disabled={pending} className={caja.primario} onClick={() => guardar(pedido, true)}>
-                  Cotizar y entregar
+                  Guardar y dejar listo
                 </button>
               </div>
             )}
@@ -699,6 +706,274 @@ export function AdminFranquicias({
         ))}
       </ul>
       <button type="button" className={`${caja.boton} mt-6`} onClick={onVolver}>
+        Volver
+      </button>
+    </section>
+  );
+}
+
+function fechaPedidoFranquicia(iso: string) {
+  return new Intl.DateTimeFormat("es-AR", {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(new Date(iso));
+}
+
+/** Entrada de stock de franquicia: solo contra pedidos al operador (sin comprobante nuevo). */
+export function EntradaRecepcionFranquicia({
+  pedidos,
+  productos,
+  onVolver,
+}: {
+  pedidos: PedidoFranquicia[];
+  productos: ProductoCaja[];
+  onVolver: () => void;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [aviso, setAviso] = useState("");
+  const [pedidoId, setPedidoId] = useState("");
+  const [recibidos, setRecibidos] = useState<Record<string, string>>({});
+  const [preciosVenta, setPreciosVenta] = useState<Record<string, string>>({});
+
+  const pedidosLocal = useMemo(
+    () => [...pedidos].sort((a, b) => b.numero - a.numero),
+    [pedidos],
+  );
+  const pedido = pedidosLocal.find((p) => p.id === pedidoId) ?? null;
+  const cerrado =
+    pedido != null && (pedido.estado === "recibido" || pedido.estado === "entregado");
+
+  function abrir(p: PedidoFranquicia) {
+    setAviso("");
+    setPedidoId(p.id);
+    const nextRec: Record<string, string> = {};
+    const nextPre: Record<string, string> = {};
+    for (const l of p.lineas) {
+      const ya = recibidoLineaFranquicia(l, p.estado);
+      nextRec[l.productoId] = String(ya > 0 ? ya : l.cantidad);
+      const prod = productos.find((x) => x.id === l.productoId);
+      nextPre[l.productoId] = String(prod?.precio ?? "");
+    }
+    setRecibidos(nextRec);
+    setPreciosVenta(nextPre);
+  }
+
+  function confirmar() {
+    if (!pedido || cerrado) return;
+    const data = new FormData();
+    data.set("id", pedido.id);
+    data.set(
+      "lineas",
+      JSON.stringify(
+        pedido.lineas.map((l) => ({
+          productoId: l.productoId,
+          recibido: Number(recibidos[l.productoId] ?? 0) || 0,
+          precioVenta: Number(digitosMonto(preciosVenta[l.productoId] ?? "0")) || 0,
+        })),
+      ),
+    );
+    setAviso("");
+    start(async () => {
+      const r = await recepcionarPedidoFranquiciaCaja(data);
+      setAviso(r?.ok || r?.error || "");
+      if (r?.ok) {
+        setPedidoId("");
+        router.refresh();
+      }
+    });
+  }
+
+  if (pedido) {
+    return (
+      <section className="mx-auto max-w-5xl px-4 py-6">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className={caja.kicker}>Entrada de stock</p>
+            <h2 className="font-display text-3xl font-bold">
+              Pedido {pedido.numero} · {etiquetaEstadoPedidoFranquicia(pedido.estado)}
+            </h2>
+            <p className="mt-2 max-w-3xl text-sm text-neutral-600">
+              Chequeá producto por producto lo pedido vs lo recibido, el costo del operador y el precio de venta. La
+              ganancia se calcula al instante. Sin comprobantes nuevos.
+            </p>
+          </div>
+          <button type="button" className={caja.boton} onClick={() => setPedidoId("")}>
+            Volver a pedidos
+          </button>
+        </div>
+        {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
+        {pedido.estado === "armado" && (
+          <p className={`${caja.nota} mt-3`}>
+            El operador central todavía no cargó el precio de costo. Cuando lo haga, vas a poder confirmar la entrada.
+          </p>
+        )}
+        <ul className="mt-4 max-h-[36rem] space-y-2 overflow-auto">
+          {pedido.lineas.map((l) => {
+            const pedida = l.cantidad;
+            const ya = recibidoLineaFranquicia(l, pedido.estado);
+            const recibida = Number(recibidos[l.productoId] ?? ya) || 0;
+            const costo = typeof l.precioFranquicia === "number" ? l.precioFranquicia : null;
+            const venta = Number(digitosMonto(preciosVenta[l.productoId] ?? "0")) || 0;
+            const ganancia = costo != null && venta > 0 ? venta - costo : null;
+            const pct =
+              costo != null && costo > 0 && ganancia != null
+                ? Math.round((ganancia / costo) * 1000) / 10
+                : null;
+            const dif = recibida - pedida;
+            const fondo =
+              dif === 0
+                ? "bg-emerald-50/80"
+                : dif < 0
+                  ? "bg-[#FFF6C8]"
+                  : "bg-sky-50";
+            return (
+              <li
+                key={l.productoId}
+                className={`rounded-2xl border border-neutral-200 px-3 py-2 ${fondo}`}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="min-w-0 font-bold text-neutral-900">
+                    <span className="text-neutral-500">{l.codigo}</span> · {nombreVitrina(l.nombre)}
+                  </p>
+                  <p className="text-xs font-bold text-neutral-600">
+                    Pedido {pedida}
+                    {ya > 0 ? ` · ya entraron ${ya}` : ""}
+                    {dif !== 0 ? (
+                      <span className={dif < 0 ? " text-amber-800" : " text-sky-800"}>
+                        {" "}
+                        · {dif < 0 ? `faltan ${-dif}` : `sobran ${dif}`}
+                      </span>
+                    ) : (
+                      <span className=" text-emerald-800"> · completo</span>
+                    )}
+                  </p>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  <label className="text-[11px] font-black uppercase tracking-wide text-neutral-500">
+                    Recibido
+                    <input
+                      inputMode="numeric"
+                      disabled={cerrado || pedido.estado === "armado"}
+                      value={recibidos[l.productoId] ?? ""}
+                      onChange={(e) =>
+                        setRecibidos((prev) => ({
+                          ...prev,
+                          [l.productoId]: e.target.value.replace(/\D/g, ""),
+                        }))
+                      }
+                      className={`${caja.campo} mt-1 h-9 py-1 text-center font-bold`}
+                    />
+                  </label>
+                  <label className="text-[11px] font-black uppercase tracking-wide text-neutral-500">
+                    Costo
+                    <p className={`${caja.campo} mt-1 flex h-9 items-center justify-end bg-neutral-50 py-1 font-bold text-neutral-800`}>
+                      {costo != null ? formatoPesos(costo) : "—"}
+                    </p>
+                  </label>
+                  <label className="text-[11px] font-black uppercase tracking-wide text-neutral-500">
+                    Precio venta
+                    <input
+                      inputMode="numeric"
+                      disabled={cerrado || pedido.estado === "armado"}
+                      value={textoMonto(preciosVenta[l.productoId] ?? "")}
+                      onChange={(e) =>
+                        setPreciosVenta((prev) => ({
+                          ...prev,
+                          [l.productoId]: digitosMonto(e.target.value),
+                        }))
+                      }
+                      className={`${caja.campo} mt-1 h-9 py-1 text-right font-bold`}
+                    />
+                  </label>
+                  <label className="text-[11px] font-black uppercase tracking-wide text-neutral-500">
+                    Ganancia
+                    <p
+                      className={`${caja.campo} mt-1 flex h-9 items-center justify-end bg-white/70 py-1 font-bold ${
+                        ganancia == null ? "text-neutral-400" : ganancia >= 0 ? "text-emerald-800" : "text-cape"
+                      }`}
+                    >
+                      {ganancia == null ? "—" : formatoPesos(ganancia)}
+                    </p>
+                  </label>
+                  <label className="text-[11px] font-black uppercase tracking-wide text-neutral-500">
+                    Margen %
+                    <p
+                      className={`${caja.campo} mt-1 flex h-9 items-center justify-end bg-white/70 py-1 font-bold ${
+                        pct == null ? "text-neutral-400" : pct >= 0 ? "text-emerald-800" : "text-cape"
+                      }`}
+                    >
+                      {pct == null ? "—" : `${pct}%`}
+                    </p>
+                  </label>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={pending || cerrado || pedido.estado === "armado"}
+            className={caja.primarioAlto}
+            onClick={confirmar}
+          >
+            {pending ? "Guardando…" : cerrado ? "Ya recibido" : "Confirmar entrada al stock"}
+          </button>
+          <button type="button" className={caja.boton} onClick={() => setPedidoId("")}>
+            Cancelar
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mx-auto max-w-5xl px-4 py-6">
+      <p className={caja.kicker}>Mercadería</p>
+      <h2 className="font-display text-3xl font-bold">Entrada de stock</h2>
+      <p className="mt-2 max-w-2xl text-sm text-neutral-600">
+        Solo tus pedidos al operador central. Abrí uno para chequear cantidades, costo, ganancia y precio de venta. No hay
+        comprobante nuevo ni entrada sin pedido.
+      </p>
+      {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
+      <ul className="mt-4 space-y-2">
+        {pedidosLocal.length === 0 && (
+          <li className="rounded-2xl border border-dashed border-neutral-300 bg-white px-4 py-8 text-center text-sm font-semibold text-neutral-500">
+            Todavía no enviaste pedidos al operador.
+          </li>
+        )}
+        {pedidosLocal.map((p) => {
+          const estado = etiquetaEstadoPedidoFranquicia(p.estado);
+          const unidades = p.lineas.reduce((s, l) => s + l.cantidad, 0);
+          const badge =
+            estado === "Recibido"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : estado === "Parcial"
+                ? "border-amber-200 bg-amber-50 text-amber-900"
+                : "border-neutral-200 bg-neutral-50 text-neutral-800";
+          return (
+            <li key={p.id}>
+              <button
+                type="button"
+                onClick={() => abrir(p)}
+                className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-movipack/40"
+              >
+                <span>
+                  <span className="block font-display text-xl font-bold">Pedido {p.numero}</span>
+                  <span className="mt-0.5 block text-xs font-semibold text-neutral-500">
+                    {fechaPedidoFranquicia(p.creadoEn)} · {unidades} u. · {p.lineas.length} artículos
+                  </span>
+                </span>
+                <span className={`rounded-full border px-3 py-1 text-xs font-black uppercase tracking-wide ${badge}`}>
+                  {estado}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <button type="button" className={`${caja.boton} mt-8`} onClick={onVolver}>
         Volver
       </button>
     </section>

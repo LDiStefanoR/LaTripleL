@@ -20,7 +20,7 @@ type Props = {
   onHecho: (mensaje: { ok?: string; error?: string }) => void;
 };
 
-type Paso = "lista" | "detalle" | "devolver" | "stock" | "deuda";
+type Paso = "lista" | "detalle" | "devolver" | "historial" | "stock" | "deuda";
 
 function cantidadDevuelta(venta: VentaCaja, productoId: string) {
   return (venta.devoluciones ?? []).reduce((suma, d) => {
@@ -60,6 +60,7 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, deudas = [], on
   const [cantidades, setCantidades] = useState<Record<string, number>>({});
   const [paso, setPaso] = useState<Paso>("lista");
   const [reponer, setReponer] = useState(true);
+  const [afectarListados, setAfectarListados] = useState(true);
   const [pending, start] = useTransition();
 
   const lista = useMemo(
@@ -98,6 +99,10 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, deudas = [], on
       return;
     }
     if (paso === "stock") {
+      setPaso("historial");
+      return;
+    }
+    if (paso === "historial") {
       setPaso("devolver");
       return;
     }
@@ -136,6 +141,7 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, deudas = [], on
     const data = new FormData();
     data.set("ventaId", venta.id);
     data.set("reponerStock", reponerStock ? "1" : "0");
+    data.set("afectarListados", afectarListados ? "1" : "0");
     if (cancelarDeuda) data.set("cancelarDeuda", "1");
     data.set("items", JSON.stringify(items));
     start(async () => {
@@ -157,9 +163,11 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, deudas = [], on
         ? `🧾 Factura ${venta?.numero ?? ""}`
         : paso === "devolver"
           ? "↩️ Elegí qué devolver"
-          : paso === "deuda"
-            ? "Deuda del comprobante"
-            : "📦 ¿Reponer stock?";
+          : paso === "historial"
+            ? "Historial y ganancias"
+            : paso === "deuda"
+              ? "Deuda del comprobante"
+              : "📦 ¿Reponer stock?";
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/50 p-3 pt-8">
@@ -413,10 +421,45 @@ export function CajaUltimasVentas({ modo = "devolucion", ventas, deudas = [], on
                     onHecho({ error: "Marcá al menos un producto para devolver." });
                     return;
                   }
-                  setPaso("stock");
+                  setPaso("historial");
                 }}
               >
                 Continuar →
+              </button>
+            </div>
+          </div>
+        )}
+
+        {paso === "historial" && venta && (
+          <div className="mt-6 space-y-4">
+            <p className="text-base font-semibold text-neutral-800">
+              ¿Esta anulación debe modificar el historial de movimientos y las ganancias del local?
+            </p>
+            <p className="text-sm text-neutral-600">
+              Si decís que no, el comprobante queda anulado pero los listados de ganancia conservan la venta original.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={pending}
+                className={caja.primario}
+                onClick={() => {
+                  setAfectarListados(true);
+                  setPaso("stock");
+                }}
+              >
+                Sí, modificar historial y ganancias
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                className={caja.boton}
+                onClick={() => {
+                  setAfectarListados(false);
+                  setPaso("stock");
+                }}
+              >
+                No, conservar en listados
               </button>
             </div>
           </div>

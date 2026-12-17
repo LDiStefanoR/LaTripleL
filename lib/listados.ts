@@ -46,6 +46,7 @@ export type VentaListado = {
   formaPago: string;
   total: number;
   anulada?: boolean;
+  conservarEnListados?: boolean;
   lineas: { productoId: string; cantidad: number; precio: number }[];
   fiscal?: { estado: string; cae?: string; numeroTxt?: string; error?: string };
   devoluciones?: {
@@ -189,7 +190,7 @@ function coincide(q: string, partes: string[]) {
 function unidadesVendidas(ventas: VentaListado[], filtro: FiltroListado) {
   const mapa = new Map<string, { unidades: number; importe: number }>();
   for (const venta of ventas) {
-    if (venta.anulada || !enRango(venta.creadoEn, filtro)) continue;
+    if ((venta.anulada && !venta.conservarEnListados) || !enRango(venta.creadoEn, filtro)) continue;
     for (const linea of venta.lineas) {
       const actual = mapa.get(linea.productoId) ?? { unidades: 0, importe: 0 };
       actual.unidades += linea.cantidad;
@@ -382,7 +383,7 @@ export function armarListado(
 
   if (tipo === "deudas-nuevas") {
     const lista = datos.ventas
-      .filter((v) => !v.anulada && esVentaDeuda(v.formaPago) && enRango(v.creadoEn, filtro))
+      .filter((v) => !(v.anulada && !v.conservarEnListados) && esVentaDeuda(v.formaPago) && enRango(v.creadoEn, filtro))
       .filter((v) => coincide(q, [v.cliente, v.empleado, String(v.numero)]))
       .sort((a, b) => b.numero - a.numero);
     const filas = lista.map((v) => {
@@ -400,7 +401,7 @@ export function armarListado(
   }
 
   if (tipo === "caja-dia") {
-    const ventasDia = datos.ventas.filter((v) => !v.anulada && enRango(v.creadoEn, filtro));
+    const ventasDia = datos.ventas.filter((v) => !(v.anulada && !v.conservarEnListados) && enRango(v.creadoEn, filtro));
     const cobradas = ventasDia.filter((v) => !esVentaDeuda(v.formaPago));
     const deudas = ventasDia.filter((v) => esVentaDeuda(v.formaPago));
     const cobros = (datos.pagos ?? []).filter((p) => enRango(p.creadoEn, filtro));
@@ -548,7 +549,7 @@ export function armarListado(
   if (tipo === "mejores-clientes") {
     const mapa = new Map<string, { nombre: string; compras: number; total: number }>();
     for (const venta of datos.ventas) {
-      if (venta.anulada || !enRango(venta.creadoEn, filtro)) continue;
+      if ((venta.anulada && !venta.conservarEnListados) || !enRango(venta.creadoEn, filtro)) continue;
       const nombre = venta.cliente.trim() || "Cliente genérico";
       if (!coincide(q, [nombre])) continue;
       const clave = nombre.toLowerCase();
@@ -649,7 +650,7 @@ export function armarListado(
 
   if (tipo === "ventas-empleado") {
     const lista = datos.ventas
-      .filter((v) => !v.anulada)
+      .filter((v) => !(v.anulada && !v.conservarEnListados))
       .filter((v) => enRango(v.creadoEn, filtro))
       .filter((v) => coincide(q, [v.empleado, v.formaPago]));
     const medios = new Set<string>();

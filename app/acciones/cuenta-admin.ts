@@ -132,7 +132,9 @@ export async function adminPagoParcial(
   });
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
-  return { ok: `Imputamos un pago de ${resultado.aplicado}.` };
+  return {
+    ok: `Recibo ${resultado.recibo}: imputamos ${resultado.aplicado}. Quedó en el historial del cliente.`,
+  };
 }
 
 export async function adminGuardarLimites(

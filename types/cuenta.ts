@@ -61,13 +61,20 @@ export type TicketDeuda = {
   vencimiento?: string;
   descripcion: string;
   tipo: TipoTicket;
+  /** Importe original de la factura (inmutable salvo corrección auditada). */
   total: number;
+  /**
+   * Saldo pendiente. Es un cache derivado: total − pagos imputados activos.
+   * Siempre se recalcula; no debe editarse a mano.
+   */
   debe: number;
   ultimoPago: string | null;
   estado: EstadoTicket;
   origen: string;
   medioPago?: MedioPagoTicket;
   pedidoId?: string;
+  /** Id estable de la venta de caja, si vino de ahí. */
+  ventaId?: string;
   adjunto?: string;
   interesDesactivado?: boolean;
   interesManual?: number | null;
@@ -76,18 +83,53 @@ export type TicketDeuda = {
   clienteNombre?: string;
 };
 
+/** A qué factura se aplicó cada peso del pago. Obligatoria. */
+export type ImputacionPago = {
+  ticketId: string;
+  monto: number;
+};
+
 export type PagoCuenta = {
   id: string;
   clienteId: string;
+  /** Compatibilidad: primera factura; la verdad está en imputaciones. */
   ticketId: string | null;
+  /** Imputaciones obligatorias a facturas concretas. */
+  imputaciones: ImputacionPago[];
   monto: number;
   tipo: TipoPago;
   medio: string;
   nota: string;
+  /** Número de recibo visible (ej. R-00012). */
   comprobante: string;
   creadoEn: string;
   estado: EstadoPago;
   clienteNombre?: string;
+  /** Soft-delete: el pago queda en historial pero no baja el saldo. */
+  anulado?: boolean;
+  anuladoEn?: string;
+  anuladoPor?: string;
+  anuladoMotivo?: string;
+};
+
+export type AuditoriaDeuda = {
+  id: string;
+  creadoEn: string;
+  actor: string;
+  accion:
+    | "pago"
+    | "anular-pago"
+    | "alta-factura"
+    | "reconciliar"
+    | "recalcular"
+    | "rechazo-borrado"
+    | "duplicado-bloqueado";
+  clienteId?: string;
+  ticketId?: string;
+  pagoId?: string;
+  detalle: string;
+  antes?: string;
+  despues?: string;
 };
 
 export type SolicitudCuenta = {
@@ -134,6 +176,8 @@ export type AjustesCuenta = {
   archivoOrigen: string;
   ultimoTicketWeb?: number;
   ultimoTicketTienda?: number;
+  /** Último número de recibo de pago emitido. */
+  ultimoRecibo?: number;
   /** Si tiene fecha, las cuentas corrientes ya se dejaron en cero y se archivaron los clientes. */
   clientesArchivadosEn?: string;
   /** Deudas de caja de los últimos días, reconstruidas desde las ventas. */
@@ -149,6 +193,7 @@ export type BaseCuentas = {
   pagos: PagoCuenta[];
   solicitudes: SolicitudCuenta[];
   novedades: NovedadAdmin[];
+  auditoriaDeudas?: AuditoriaDeuda[];
 };
 
 export type ResumenCliente = {

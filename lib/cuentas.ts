@@ -37,6 +37,7 @@ const AJUSTES_VACIOS: AjustesCuenta = {
   archivoOrigen: "",
   ultimoTicketWeb: 0,
   ultimoTicketTienda: 0,
+  ultimoRecibo: 0,
 };
 
 function baseVacia(): BaseCuentas {
@@ -189,6 +190,12 @@ function siguienteNumero(data: BaseCuentas, prefijo: "WEB" | "T") {
   const n = (data.ajustes.ultimoTicketTienda ?? 0) + 1;
   data.ajustes.ultimoTicketTienda = n;
   return `T-${String(n).padStart(5, "0")}`;
+}
+
+function siguienteNumeroRecibo(data: BaseCuentas) {
+  const n = (data.ajustes.ultimoRecibo ?? 0) + 1;
+  data.ajustes.ultimoRecibo = n;
+  return `R-${String(n).padStart(5, "0")}`;
 }
 
 function normalizarTicket(ticket: TicketDeuda): TicketDeuda {
@@ -647,19 +654,32 @@ function ticketsFifo(data: BaseCuentas, clienteId: string) {
 
 function registrarPago(
   data: BaseCuentas,
-  datos: Omit<PagoCuenta, "id" | "creadoEn" | "estado"> & { estado?: PagoCuenta["estado"] },
+  datos: Omit<PagoCuenta, "id" | "creadoEn" | "estado" | "imputaciones"> & {
+    estado?: PagoCuenta["estado"];
+    imputaciones?: PagoCuenta["imputaciones"];
+  },
 ) {
+  const cliente = data.clientes.find((c) => c.id === datos.clienteId);
+  const recibo = datos.comprobante?.trim() || siguienteNumeroRecibo(data);
+  const imputaciones =
+    Array.isArray(datos.imputaciones) && datos.imputaciones.length > 0
+      ? datos.imputaciones
+      : datos.ticketId
+        ? [{ ticketId: datos.ticketId, monto: datos.monto }]
+        : [];
   const pago: PagoCuenta = {
     id: randomUUID(),
     creadoEn: ahoraIso(),
     estado: datos.estado ?? "confirmado",
     clienteId: datos.clienteId,
-    ticketId: datos.ticketId,
+    ticketId: datos.ticketId ?? imputaciones[0]?.ticketId ?? null,
+    imputaciones,
     monto: datos.monto,
     tipo: datos.tipo,
     medio: datos.medio,
     nota: datos.nota,
-    comprobante: datos.comprobante,
+    comprobante: recibo,
+    clienteNombre: cliente?.nombre || datos.clienteNombre,
   };
   data.pagos.unshift(pago);
   return pago;
@@ -770,17 +790,17 @@ export async function registrarPagoParcial(datos: {
   if (aplicado <= 0) {
     return { error: "No había deuda vigente para imputar ese pago." as const };
   }
-  registrarPago(data, {
+  const pago = registrarPago(data, {
     clienteId: datos.clienteId,
     ticketId: datos.ticketId ?? null,
     monto: aplicado,
     tipo: aplicado < monto || ticketsFifo(data, datos.clienteId).length > 0 ? "parcial" : "total",
-    medio: datos.medio || "admin",
+    medio: datos.medio || "caja",
     nota: datos.nota?.trim() || "Pago parcial",
     comprobante: "",
   });
   await guardarBase(data);
-  return { ok: true as const, aplicado };
+  return { ok: true as const, aplicado, recibo: pago.comprobante, pagoId: pago.id };
 }
 
 export async function actualizarLimites(datos: {

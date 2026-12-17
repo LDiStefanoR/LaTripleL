@@ -59,8 +59,10 @@ export type Usuario = SesionPublica & {
 };
 
 export type ReglasEmpleado = {
-  /** No puede dejar ventas en deuda ni cobrar cuentas. */
+  /** No puede cobrar cuentas / imputar pagos (legado; preferir permiso "cobrar"). */
   impedirCobrarDeudas: boolean;
+  /** No puede dejar ventas en deuda (legado; preferir permiso "generarDeuda"). */
+  impedirGenerarDeuda?: boolean;
   /** Ve un aviso cuando su acción queda registrada como incidencia. */
   mostrarIncidencias: boolean;
   /** Puede sacar un producto ya cargado en la venta. */

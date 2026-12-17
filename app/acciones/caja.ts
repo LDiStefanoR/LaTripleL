@@ -81,8 +81,11 @@ async function empleadoDeTurno(form: FormData) {
 }
 
 function bloqueoDeCobro(turno: { empleadoId: string; empleadoEmail: string; reglas: ReturnType<typeof reglasEmpleadoDe> }, form: FormData) {
-  if (turno.reglas.impedirCobrarDeudas && String(form.get("formaPago") ?? "") === "deuda") {
-    return "No podés cobrar deudas.";
+  if (
+    String(form.get("formaPago") ?? "") === "deuda" &&
+    (turno.reglas.impedirGenerarDeuda || turno.reglas.impedirCobrarDeudas)
+  ) {
+    return "No podés generar ventas en deuda.";
   }
   const clienteId = String(form.get("clienteId") ?? "");
   const email = normalizarEmail(String(form.get("email") ?? ""));
@@ -248,7 +251,9 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
   const clienteIdForm = String(form.get("clienteId") ?? "").trim();
   const turno = await empleadoDeTurno(form);
   if ("error" in turno) return { error: turno.error };
-  if (turno.reglas.impedirCobrarDeudas) return { error: "No podés cobrar deudas." };
+  if (turno.reglas.impedirGenerarDeuda || turno.reglas.impedirCobrarDeudas) {
+    return { error: "No podés generar ventas en deuda." };
+  }
   const bloqueo = bloqueoDeCobro(turno, form);
   if (bloqueo) return { error: bloqueo };
   const armado = await lineasCobradas(form);
@@ -315,10 +320,18 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
 export async function anularVenta(form: FormData): Promise<EstadoCaja> {
   const sesion = await exigirCaja();
   if (!sesion) return { error: "No tenés permiso." };
-  const resultado = await anularVentaCaja(String(form.get("id") ?? ""));
+  const resultado = await anularVentaCaja(String(form.get("id") ?? ""), {
+    reponerStock: String(form.get("reponerStock") ?? "1") === "1",
+    afectarListados: String(form.get("afectarListados") ?? "1") === "1",
+    soloHoy: String(form.get("soloHoy") ?? "1") === "1",
+  });
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
-  return { ok: `Anulamos la venta ${resultado.numero} y devolvimos el stock.` };
+  const stockTxt = resultado.reponerStock ? "y se devolvió el stock" : "sin devolver stock";
+  const listaTxt = resultado.afectarListados
+    ? "Los listados de ganancia ya no la cuentan."
+    : "Los listados de ganancia conservan el movimiento original.";
+  return { ok: `Anulamos la factura ${resultado.numero} ${stockTxt}. ${listaTxt}` };
 }
 
 export async function devolverVenta(form: FormData): Promise<EstadoCaja> {
@@ -337,13 +350,16 @@ export async function devolverVenta(form: FormData): Promise<EstadoCaja> {
     ventaId: String(form.get("ventaId") ?? ""),
     empleado: sesion.nombre,
     reponerStock: String(form.get("reponerStock") ?? "") === "1",
+    afectarListados: String(form.get("afectarListados") ?? "1") === "1",
     items,
   });
   if ("error" in resultado) return { error: resultado.error };
   const { notaCreditoDevolucion } = await import("@/lib/arca-caja");
   const { buscarVentaCaja } = await import("@/lib/caja");
   const ventaDev = await buscarVentaCaja(String(form.get("ventaId") ?? ""));
-  const ultima = ventaDev?.devoluciones?.at(-1);
+  const ultima =
+    ventaDev?.devoluciones?.find((d) => d.id === resultado.devolucionId) ??
+    ventaDev?.devoluciones?.at(-1);
   if (ventaDev && ultima) {
     await notaCreditoDevolucion(ventaDev.id, ultima.id, String(form.get("documento") ?? ""));
   }

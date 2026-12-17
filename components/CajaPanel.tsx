@@ -71,7 +71,7 @@ import type { NovedadAdmin, ResumenCliente, SolicitudCuenta } from "@/types/cuen
 import type { Producto } from "@/types/producto";
 import type { Rubro } from "@/types/rubro";
 import { AdminFranquicias, PedidoFranquiciaPanel, PedidosOperador } from "@/components/CajaFranquicia";
-import type { PedidoFranquicia } from "@/lib/pedidos-franquicia";
+import type { PedidoFranquicia } from "@/lib/pedidos-franquicia-modelo";
 import { APP_VERSION } from "@/lib/app-version";
 import { BRAND_NAME, SITE_CATALOG_URL } from "@/lib/brand";
 
@@ -239,7 +239,9 @@ export function CajaPanel({
   const puedeCobrarDeudasAhora =
     esAdmin ||
     esFranquiciada(rol) ||
-    (permisos.includes("deudas") && !empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas);
+    (permisos.includes("deudas") &&
+      permisos.includes("cobrar") &&
+      !empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas);
   const [buscarProductos, setBuscarProductos] = useState(false);
   const [turno, setTurno] = useState<"apertura" | "cierre" | null>(null);
   const [cambioUsuarioPendiente, setCambioUsuarioPendiente] = useState(false);
@@ -683,8 +685,14 @@ export function CajaPanel({
     telefono: string;
     clienteId?: string;
   }) {
-    if (!esAdmin && empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas) {
-      setMensaje({ error: "No podés cobrar deudas." });
+    if (
+      !esAdmin &&
+      !esFranquiciada(rol) &&
+      (empleadoTurno?.reglasEmpleado?.impedirGenerarDeuda ||
+        empleadoTurno?.reglasEmpleado?.impedirCobrarDeudas ||
+        !permisos.includes("generarDeuda"))
+    ) {
+      setMensaje({ error: "No podés generar ventas en deuda." });
       return;
     }
     const freno = frenoCobro(datos.clienteId, datos.email);
@@ -903,9 +911,10 @@ export function CajaPanel({
         )}
         <p className={caja.meta}>
           <span className={caja.metaFuerte}>
-            {esFranquiciada(rol)
-              ? `Franquiciada ${(empleadoTurno ? nombreVisible(empleadoTurno) : empleado).replace(/Leyla/gi, "Leila")}`
-              : `Empleado: ${empleadoTurno ? nombreVisible(empleadoTurno) : empleado}`}
+            {(empleadoTurno ? nombreVisible(empleadoTurno) : empleado)
+              .replace(/Leyla/gi, "Leila")
+              .replace(/\bFranquiciad[oa]\s+/gi, "")
+              .trim()}
           </span>
         </p>
         <p className={caja.meta}>
@@ -1851,6 +1860,7 @@ export function CajaPanel({
         <div ref={panelDeudas} className="min-h-0 flex-1 overflow-auto px-4 py-3">
           <CajaDeudasPanel
             resumenes={fichas}
+            ventas={ventas}
             puedeCobrar={puedeCobrarDeudasAhora}
             clienteInicialId={deudaAbierta}
             onVolver={() => {
@@ -2201,7 +2211,7 @@ function MenuCaja({
               />
             )}
             {onMantenimiento && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Local, productos, web, ARCA y más" onClick={onMantenimiento} />}
-            {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Franquiciadas" detalle="Alta, datos y activar o pausar. Sin sus empleados" onClick={onFranquicias} />}
+            {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Otros locales" detalle="Alta, datos y activar o pausar" onClick={onFranquicias} />}
             {onPedidosFranquicia && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicias" detalle="Llegan sin proveedor. Vos comprás y ponés el costo" onClick={onPedidosFranquicia} />}
           </div>
         </div>
@@ -2219,7 +2229,7 @@ function MenuCaja({
               alt={BRAND_NAME}
               className="mb-4 h-28 w-28 rounded-2xl object-cover shadow-lg ring-2 ring-white/70"
             />
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Franquiciada Leila Heredia</p>
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Leila Heredia</p>
             <p className="mt-2 font-display text-4xl font-bold italic leading-none drop-shadow-sm">{BRAND_NAME}</p>
             <p className="mt-3 text-sm text-white/85">España · Argentina · Garay 1005</p>
           </div>
@@ -2254,6 +2264,14 @@ function MenuCaja({
                   titulo="Mantenimiento"
                   detalle="Clientes, productos y empleados del local"
                   onClick={onMantenimiento}
+                />
+              )}
+              {onEmpleados && (
+                <TarjetaAccion
+                  icono={<IconoCliente />}
+                  titulo="Empleados"
+                  detalle="Alta, usuario, clave y permisos"
+                  onClick={onEmpleados}
                 />
               )}
               {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Regularizaciones y borrados de línea" onClick={onIncidencias} />}
@@ -2320,7 +2338,7 @@ function MenuCaja({
                 onClick={onReposicion}
               />
             )}
-            {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Franquicias" detalle="Garay 1005 y las nuevas" onClick={onFranquicias} />}
+            {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Otros locales" detalle="Garay 1005 y las nuevas" onClick={onFranquicias} />}
             {puede("mantenimiento") && (
               <TarjetaAccion
                 icono={<IconoMantenimiento />}

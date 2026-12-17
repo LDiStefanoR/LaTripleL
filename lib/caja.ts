@@ -59,6 +59,8 @@ export type VentaCaja = {
   lineas: LineaVentaCaja[];
   total: number;
   anulada?: boolean;
+  /** Si es true, la venta anulada sigue contando en listados de ganancia. */
+  conservarEnListados?: boolean;
   devoluciones?: DevolucionCaja[];
   fiscal?: FiscalCaja;
 };
@@ -234,26 +236,40 @@ export async function registrarVentaCaja(datos: {
   return { venta };
 }
 
-export async function anularVentaCaja(id: string) {
+export async function anularVentaCaja(
+  id: string,
+  opts?: { reponerStock?: boolean; afectarListados?: boolean; soloHoy?: boolean },
+) {
   const ventas = await leerVentasCaja();
   const venta = ventas.find((v) => v.id === id);
   if (!venta) return { error: "No encontramos esa venta." as const };
   if (venta.anulada) return { error: "Esa venta ya está anulada." as const };
-  if (hoyArgentina(new Date(venta.creadoEn)) !== hoyArgentina()) {
+  const soloHoy = opts?.soloHoy !== false;
+  if (soloHoy && hoyArgentina(new Date(venta.creadoEn)) !== hoyArgentina()) {
     return { error: "Solo se puede anular una venta del día." as const };
   }
-  const productos = await leerProductos();
-  for (const linea of venta.lineas) {
-    if (!linea.descontoStock) continue;
-    const producto = productos.find((p) => p.id === linea.productoId);
-    if (producto && typeof producto.stock === "number") {
-      producto.stock += linea.cantidad;
+  const reponerStock = opts?.reponerStock !== false;
+  if (reponerStock) {
+    const productos = await leerProductos();
+    for (const linea of venta.lineas) {
+      if (!linea.descontoStock) continue;
+      const producto = productos.find((p) => p.id === linea.productoId);
+      if (producto && typeof producto.stock === "number") {
+        producto.stock += linea.cantidad;
+      }
     }
+    await guardarProductos(productos);
   }
-  await guardarProductos(productos);
   venta.anulada = true;
+  if (opts?.afectarListados === false) venta.conservarEnListados = true;
+  else delete venta.conservarEnListados;
   await guardarVentas(ventas);
-  return { ok: true as const, numero: venta.numero };
+  return {
+    ok: true as const,
+    numero: venta.numero,
+    reponerStock,
+    afectarListados: opts?.afectarListados !== false,
+  };
 }
 
 /** Cantidad ya devuelta por producto en una venta. */
@@ -271,6 +287,7 @@ export async function devolverVentaCaja(datos: {
   empleado: string;
   reponerStock: boolean;
   items: { productoId: string; cantidad: number }[];
+  afectarListados?: boolean;
 }) {
   const ventas = await leerVentasCaja();
   const venta = ventas.find((v) => v.id === datos.ventaId);
@@ -332,7 +349,11 @@ export async function devolverVentaCaja(datos: {
   const todoDevuelto = venta.lineas.every(
     (l) => cantidadDevuelta(venta, l.productoId) >= l.cantidad,
   );
-  if (todoDevuelto) venta.anulada = true;
+  if (todoDevuelto) {
+    venta.anulada = true;
+    if (datos.afectarListados === false) venta.conservarEnListados = true;
+    else delete venta.conservarEnListados;
+  }
 
   await guardarVentas(ventas);
   return {
@@ -341,6 +362,7 @@ export async function devolverVentaCaja(datos: {
     total: devolucion.total,
     reponerStock: datos.reponerStock,
     completa: todoDevuelto,
+    devolucionId: devolucion.id,
   };
 }
 

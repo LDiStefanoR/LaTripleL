@@ -52,12 +52,16 @@ export function CajaVentasDia({
                       key={v.id}
                       onClick={() => setAbierta(v.id)}
                       className={`cursor-pointer border-t border-neutral-200 ${
-                        activa ? "bg-movipack/10" : "hover:bg-movipack/5"
-                      } ${v.anulada ? "opacity-60" : ""}`}
+                        v.anulada
+                          ? "bg-[#FFF6C8] hover:brightness-95"
+                          : activa
+                            ? "bg-movipack/10"
+                            : "hover:bg-movipack/5"
+                      }`}
                     >
                       <td className="px-2 py-2 font-black">
                         {v.numero}
-                        {v.anulada ? " · anulada" : ""}
+                        {v.anulada ? " · ANULADO" : ""}
                       </td>
                       <td className="px-2 py-2">{cuando.dia}</td>
                       <td className="px-2 py-2">{cuando.hora}</td>
@@ -99,7 +103,9 @@ function TicketVenta({
       <p className="text-center text-xs">Garay 1005 · Rosario</p>
       <p className="my-2 text-center text-xs">--------------------------------</p>
       <p className="text-center text-base font-black">Factura {venta.numero}</p>
-      {venta.anulada && <p className="text-center font-black text-red-700">ANULADA</p>}
+      {venta.anulada && (
+        <p className="rounded-lg bg-[#FFF6C8] py-1 text-center font-black text-amber-950">ANULADO</p>
+      )}
       <p className="mt-2">
         {cuando.dia} {cuando.hora}
       </p>

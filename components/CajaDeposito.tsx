@@ -34,9 +34,9 @@ import {
 import { guardarDatosLocal, leerDatosLocal } from "@/app/acciones/local";
 import { guardarConfigArqueoCaja } from "@/app/acciones/turno";
 import { CajaArca, type ResumenArcaVista } from "@/components/CajaArca";
-import { AdminFranquicias } from "@/components/CajaFranquicia";
+import { AdminFranquicias, EntradaRecepcionFranquicia } from "@/components/CajaFranquicia";
 import type { FranquiciaLocal } from "@/lib/franquicias";
-import type { PedidoFranquicia } from "@/lib/pedidos-franquicia";
+import type { PedidoFranquicia } from "@/lib/pedidos-franquicia-modelo";
 import { DEMORA_ENTREGA_BASE, type DatosLocal } from "@/lib/datos-local";
 import { AdminImagesForm } from "@/components/AdminImagesForm";
 import { caja } from "@/components/caja-estilo";
@@ -64,6 +64,7 @@ export type PersonaCaja = {
   franquiciaId?: string;
   reglasEmpleado?: {
     impedirCobrarDeudas: boolean;
+    impedirGenerarDeuda?: boolean;
     mostrarIncidencias: boolean;
     puedeBorrarLinea: boolean;
     puedeDescontarse: boolean;
@@ -309,6 +310,19 @@ export function CajaDeposito({
   }
 
   if (modo === "stock" && stock === "entrada") {
+    const esLocalFranquicia = !esAdmin && (Boolean(franquiciaId) || gestionaEmpleados);
+    if (esLocalFranquicia) {
+      return (
+        <EntradaRecepcionFranquicia
+          pedidos={pedidosFranquicia ?? []}
+          productos={productos}
+          onVolver={() => {
+            setMensaje(null);
+            setStock("menu");
+          }}
+        />
+      );
+    }
     return (
       <EntradaMercaderia
         productos={productos}
@@ -355,77 +369,77 @@ export function CajaDeposito({
           <GrupoMant titulo="El local">
             {!franquiciaId && (
               <button type="button" className={BOTON} onClick={() => setMant("local")}>
-                Datos del local
+                🏪 Datos del local
               </button>
             )}
             {(esAdmin || esSuper || gestionaEmpleados) && (
               <button type="button" className={BOTON} onClick={() => setMant("empleados")}>
-                Empleados
+                👥 Empleados
               </button>
             )}
             <button type="button" className={BOTON} onClick={() => setMant("clientes")}>
-              Clientes
+              👤 Clientes
             </button>
             {!franquiciaId && (
               <button type="button" className={BOTON} onClick={() => setMant("pagos")}>
-                Medios de pago
+                💳 Medios de pago
               </button>
             )}
             {esAdmin && (
               <button type="button" className={BOTON} onClick={() => setMant("arqueo")}>
-                Apertura y cierre de caja
+                🧾 Apertura y cierre de caja
               </button>
             )}
           </GrupoMant>
           <GrupoMant titulo="Productos">
             <button type="button" className={BOTON} onClick={() => setMant("productos")}>
-              Productos
+              📦 Productos
             </button>
             {!franquiciaId && (
               <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
-                Secciones
+                🗂️ Secciones
               </button>
             )}
             {esAdmin && (
               <button type="button" className={BOTON} onClick={() => setMant("proveedores")}>
-                Proveedores
+                🚚 Proveedores
               </button>
             )}
           </GrupoMant>
           <GrupoMant titulo="Web y cuentas">
             {esAdmin && (
               <button type="button" className={BOTON} onClick={() => setMant("catalogo")}>
-                Catálogo web
+                🌐 Catálogo web
               </button>
             )}
             {esAdmin && (
               <button type="button" className={BOTON} onClick={() => setMant("envio")}>
-                Envío a domicilio
+                🛵 Envío a domicilio
               </button>
             )}
             {esAdmin && (
               <button type="button" className={BOTON} onClick={() => setMant("descuento")}>
-                Intereses créditos y cuentas corrientes
+                📈 Intereses créditos y cuentas corrientes
               </button>
             )}
           </GrupoMant>
           <GrupoMant titulo="Facturación">
             {!franquiciaId && (
               <button type="button" className={BOTON} onClick={() => setMant("arca")}>
-                ARCA
+                🏛️ ARCA
               </button>
             )}
           </GrupoMant>
           {esSuper && (
-            <GrupoMant titulo="Franquiciadas">
+            <GrupoMant titulo="Otros locales">
               <button type="button" className={BOTON} onClick={() => setMant("franquicias")}>
-                Franquiciadas
+                🏠 Otros locales
               </button>
             </GrupoMant>
           )}
         </div>
         <button type="button" className={`${BOTON} mt-8`} onClick={onSalir}>
-          Salir
+          🚪 Salir
         </button>
       </section>
     );
@@ -680,15 +694,16 @@ export function CajaDeposito({
     <EmpleadosCaja
       personas={personas.filter((p) => {
         if (p.rol !== "caja") return false;
-        // Franquiciada: solo su gente. Operador/admin: solo caja central, nunca empleados de una franquicia.
-        if (gestionaEmpleados && franquiciaId) return p.franquiciaId === franquiciaId;
+        // Responsable del local: ve todos los empleados de caja.
+        if (gestionaEmpleados) return true;
+        // Operador/admin: solo caja central (sin empleados de otros locales).
         if (esAdmin || esSuper) return !p.franquiciaId;
         return p.franquiciaId === franquiciaId;
       })}
       aviso={aviso}
       pending={pending}
       esAdmin={esAdmin}
-      gestionaPropios={gestionaEmpleados && Boolean(franquiciaId)}
+      gestionaPropios={gestionaEmpleados}
       esSuper={false}
       onVolver={() => {
         setMensaje(null);
@@ -712,22 +727,140 @@ export function CajaDeposito({
   );
 }
 
-function PermisosMenu({ elegidos }: { elegidos: string[] }) {
+function PermisosMenu({
+  elegidos,
+  clientes,
+  excluidosIniciales = [],
+}: {
+  elegidos: string[];
+  clientes: PersonaCaja[];
+  excluidosIniciales?: string[];
+}) {
+  const paneles = PERMISOS_CAJA.filter((p) => !["cobrar", "generarDeuda"].includes(p));
+  const [puedeCobrar, setPuedeCobrar] = useState(elegidos.includes("cobrar"));
+  const [excluidos, setExcluidos] = useState<string[]>(excluidosIniciales);
+  const [popup, setPopup] = useState(false);
+  const [borrador, setBorrador] = useState<string[]>(excluidosIniciales);
+
+  function abrirPopup() {
+    setBorrador(excluidos);
+    setPopup(true);
+  }
+
+  function confirmarPopup() {
+    setExcluidos(borrador);
+    setPopup(false);
+  }
+
   return (
-    <fieldset className="grid gap-2 sm:grid-cols-2">
-      <legend className="mb-1 text-sm font-black">Puede entrar a</legend>
-      {PERMISOS_CAJA.map((permiso) => (
-        <label key={permiso} className="flex items-center gap-2 text-sm font-bold">
+    <div className="grid gap-3">
+      <fieldset className="grid gap-2 sm:grid-cols-2">
+        <legend className="mb-1 text-sm font-black">Puede entrar a</legend>
+        {paneles.map((permiso) => (
+          <label key={permiso} className="flex items-center gap-2 text-sm font-bold">
+            <input
+              type="checkbox"
+              name={`permiso_${permiso}`}
+              value="1"
+              defaultChecked={elegidos.includes(permiso)}
+            />
+            {ETIQUETA_PERMISO_CAJA[permiso]}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 text-sm font-black">Acciones de cobro y deuda</legend>
+        <label className="flex items-center gap-2 text-sm font-bold">
           <input
             type="checkbox"
-            name={`permiso_${permiso}`}
+            name="permiso_generarDeuda"
             value="1"
-            defaultChecked={elegidos.includes(permiso)}
+            defaultChecked={elegidos.includes("generarDeuda")}
           />
-          {ETIQUETA_PERMISO_CAJA[permiso]}
+          {ETIQUETA_PERMISO_CAJA.generarDeuda}
         </label>
-      ))}
-    </fieldset>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input
+              type="checkbox"
+              name="permiso_cobrar"
+              value="1"
+              checked={puedeCobrar}
+              onChange={(e) => setPuedeCobrar(e.target.checked)}
+            />
+            {ETIQUETA_PERMISO_CAJA.cobrar}
+          </label>
+          {puedeCobrar && (
+            <button
+              type="button"
+              className="rounded-lg border border-neutral-300 bg-white px-2 py-1 text-xs font-bold text-neutral-700 hover:bg-neutral-50"
+              onClick={abrirPopup}
+            >
+              Excluir clientes{excluidos.length > 0 ? ` (${excluidos.length})` : ""}
+            </button>
+          )}
+        </div>
+        {puedeCobrar &&
+          excluidos.map((id) => <input key={id} type="hidden" name="clienteBloqueado" value={id} />)}
+        {puedeCobrar && excluidos.length > 0 && (
+          <p className="text-xs text-neutral-600">
+            No puede cobrar a:{" "}
+            {excluidos
+              .map((id) => {
+                const c = clientes.find((x) => x.id === id);
+                return c ? nombreVisible(c) : null;
+              })
+              .filter(Boolean)
+              .join(", ") || `${excluidos.length} cliente(s)`}
+          </p>
+        )}
+      </fieldset>
+      {popup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="max-h-[80vh] w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="border-b border-neutral-200 px-4 py-3">
+              <p className="font-display text-lg font-bold">Clientes que no puede cobrar</p>
+              <p className="text-xs text-neutral-600">
+                Con el permiso activo cobra a todos excepto los que marques acá.
+              </p>
+            </div>
+            <ul className="max-h-72 overflow-y-auto px-2 py-2">
+              {clientes.length === 0 && (
+                <li className="px-2 py-4 text-center text-sm text-neutral-500">No hay clientes cargados.</li>
+              )}
+              {clientes.map((c) => {
+                const marcado = borrador.includes(c.id);
+                return (
+                  <li key={c.id}>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-2 text-sm hover:bg-neutral-50">
+                      <input
+                        type="checkbox"
+                        checked={marcado}
+                        onChange={(e) => {
+                          setBorrador((prev) =>
+                            e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id),
+                          );
+                        }}
+                      />
+                      <span className="font-bold">{nombreVisible(c)}</span>
+                      {c.codigo ? <span className="text-xs text-neutral-500">· {c.codigo}</span> : null}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex justify-end gap-2 border-t border-neutral-200 px-4 py-3">
+              <button type="button" className={caja.boton} onClick={() => setPopup(false)}>
+                Cancelar
+              </button>
+              <button type="button" className={caja.primario} onClick={confirmarPopup}>
+                Listo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -736,7 +869,6 @@ function EmpleadosCaja({
   aviso,
   pending,
   esAdmin,
-  esSuper = false,
   gestionaPropios = false,
   clientes,
   onVolver,
@@ -761,8 +893,10 @@ function EmpleadosCaja({
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
       <CargaPorcentaje activo={pending} />
-      <h2 className="font-display text-2xl font-bold">Empleados</h2>
-      <p className="mt-1 text-sm">Entran con el mail o el teléfono y el PIN. Marcá qué partes del menú de caja pueden tocar.</p>
+      <h2 className="font-display text-2xl font-bold">👥 Empleados</h2>
+      <p className="mt-1 text-sm">
+        Nombre, usuario y contraseña son obligatorios. Después marcá paneles y si puede cobrar o generar deuda.
+      </p>
       <div className="mt-3">{aviso}</div>
       <form
         className={`${caja.panel} mt-4 grid gap-3 p-4`}
@@ -775,28 +909,37 @@ function EmpleadosCaja({
         }}
       >
         <div className="grid gap-2 sm:grid-cols-2">
-          <CampoLocal nombre="nombre" etiqueta="Nombre" defaultValue="" required />
-          <CampoLocal nombre="telefono" etiqueta="Teléfono" defaultValue="" />
-          <CampoLocal nombre="email" etiqueta="Mail" defaultValue="" />
-          <CampoLocal nombre="pin" etiqueta="PIN" defaultValue="" required />
+          <CampoLocal nombre="nombre" etiqueta="Nombre *" defaultValue="" required />
+          <CampoLocal nombre="usuario" etiqueta="Usuario * (mail o usuario)" defaultValue="" required />
+          <CampoLocal nombre="pin" etiqueta="Contraseña *" defaultValue="" required />
+          <CampoLocal nombre="nota" etiqueta="Dato opcional (cargo, turno…)" defaultValue="" />
         </div>
         <p className="text-xs text-neutral-600">
-          {gestionaPropios
-            ? "Son empleados de tu local. El cobro de deudas se marca abajo al editar."
-            : "Empleados de la caja central. Las franquiciadas se cargan en Franquicias."}
+          Entran con el usuario y la contraseña. Podés cambiar permisos en cualquier momento.
         </p>
         <PermisosMenu
-          elegidos={
-            gestionaPropios
-              ? ["venta", "listados", "stock", "clientes", "deudas"]
-              : ["venta", "listados", "stock", "clientes", "productos"]
-          }
+          elegidos={[
+            "venta",
+            "listados",
+            "stock",
+            "clientes",
+            "productos",
+            "mantenimiento",
+            "deudas",
+            "pedidos",
+            "generarDeuda",
+            "cobrar",
+          ]}
+          clientes={clientes}
         />
         <button type="submit" disabled={pending} className={caja.primario}>
           {pending ? "Guardando…" : "Cargar empleado"}
         </button>
       </form>
       <ul className="mt-4 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+        {personas.length === 0 && (
+          <li className="px-4 py-6 text-center text-sm text-neutral-500">Todavía no hay empleados cargados.</li>
+        )}
         {personas.map((p) => {
           const permisos = permisosCajaDe(p.rol, p.permisosCaja, p.franquiciaId);
           return (
@@ -808,20 +951,20 @@ function EmpleadosCaja({
                     {p.rol === "admin"
                       ? "Administración · todo el menú"
                       : p.rol === "superadmin"
-                        ? "Superadministrador · franquicias y sus pedidos"
+                        ? "Superadministrador"
                         : p.rol === "franquiciada" || p.rol === "franquiciado"
-                          ? "Franquiciada · su local, sus empleados y sus pedidos"
-                        : permisos.map((permiso) => ETIQUETA_PERMISO_CAJA[permiso]).join(" · ")}
+                          ? "Responsable del local"
+                        : permisos.map((permiso) => ETIQUETA_PERMISO_CAJA[permiso]).join(" · ") || "Sin permisos"}
                   </p>
-                  <p className="text-xs text-neutral-500">{p.telefono || p.email}</p>
+                  <p className="text-xs text-neutral-500">{p.email}{p.telefono ? ` · ${p.telefono}` : ""}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  {(esAdmin || (gestionaPropios && p.rol === "caja")) && (p.rol === "caja" || p.rol === "franquiciada" || p.rol === "franquiciado") && (
+                  {(esAdmin || gestionaPropios) && p.rol === "caja" && (
                     <button type="button" className={caja.boton} onClick={() => setEditando(editando === p.id ? null : p.id)}>
                       Editar
                     </button>
                   )}
-                  {p.rol === "caja" && (
+                  {p.rol === "caja" && (esAdmin || gestionaPropios) && (
                     <button
                       type="button"
                       disabled={pending}
@@ -848,60 +991,23 @@ function EmpleadosCaja({
                 >
                   <input type="hidden" name="id" value={p.id} />
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <CampoLocal nombre="nombre" etiqueta="Nombre" defaultValue={p.nombre} required />
-                    <CampoLocal nombre="telefono" etiqueta="Teléfono" defaultValue={p.telefono} />
-                    <CampoLocal nombre="email" etiqueta="Mail o usuario" defaultValue={p.email.includes("@caja.latriplel") ? "" : p.email} />
-                    <CampoLocal nombre="pin" etiqueta="Nueva clave (vacío no cambia)" defaultValue="" />
+                    <CampoLocal nombre="nombre" etiqueta="Nombre *" defaultValue={p.nombre} required />
+                    <CampoLocal
+                      nombre="usuario"
+                      etiqueta="Usuario *"
+                      defaultValue={p.email.includes("@caja.latriplel") ? p.email.split("@")[0] : p.email}
+                      required
+                    />
+                    <CampoLocal nombre="pin" etiqueta="Nueva contraseña (vacío no cambia)" defaultValue="" />
+                    <CampoLocal nombre="nota" etiqueta="Dato opcional" defaultValue={p.nota ?? ""} />
                   </div>
-                  {p.rol === "caja" && <PermisosMenu elegidos={permisos} />}
-                  <fieldset className="grid gap-2 sm:grid-cols-2">
-                    <legend className="mb-1 text-sm font-black">Reglas de cobro</legend>
-                    <label className="flex items-center gap-2 text-sm font-bold">
-                      <input
-                        type="checkbox"
-                        name="puedeCobrarDeudas"
-                        value="1"
-                        defaultChecked={
-                          !p.reglasEmpleado?.impedirCobrarDeudas &&
-                          (p.permisosCaja?.includes("deudas") || !p.permisosCaja)
-                        }
-                      />
-                      Puede cobrar deudas (es un riesgo)
-                    </label>
-                    <label className="flex items-center gap-2 text-sm font-bold">
-                      <input type="checkbox" name="puedeBorrarLinea" value="1" defaultChecked={p.reglasEmpleado?.puedeBorrarLinea !== false} />
-                      Puede borrar un producto de la venta
-                    </label>
-                    <label className="flex items-center gap-2 text-sm font-bold">
-                      <input type="checkbox" name="mostrarIncidencias" value="1" defaultChecked={p.reglasEmpleado?.mostrarIncidencias} />
-                      Mostrar incidencias generadas de caja
-                    </label>
-                    <label className="flex items-center gap-2 text-sm font-bold">
-                      <input type="checkbox" name="puedeDescontarse" value="1" defaultChecked={p.reglasEmpleado?.puedeDescontarse} />
-                      Puede cobrarse a sí mismo con descuento
-                    </label>
-                  </fieldset>
-                  <label className="text-sm font-bold">
-                    Su ficha de cliente
-                    <select name="clientePropio" defaultValue={p.reglasEmpleado?.clientePropioId ?? ""} className={`${CAMPO} mt-1`}>
-                      <option value="">No es cliente</option>
-                      {clientes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.nombre} {c.apellido}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="text-sm font-bold">
-                    Clientes que no puede cobrar
-                    <select name="clienteBloqueado" multiple defaultValue={p.reglasEmpleado?.clientesBloqueados ?? []} className={`${CAMPO} mt-1 h-28`}>
-                      {clientes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.nombre} {c.apellido}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {p.rol === "caja" && (
+                    <PermisosMenu
+                      elegidos={permisos}
+                      clientes={clientes}
+                      excluidosIniciales={p.reglasEmpleado?.clientesBloqueados ?? []}
+                    />
+                  )}
                   <button type="submit" disabled={pending} className={caja.primario}>
                     Guardar usuario y permisos
                   </button>

@@ -33,6 +33,7 @@ export function sinPassword(usuario: Usuario): UsuarioPublico {
 export function reglasEmpleadoDe(raw: Partial<ReglasEmpleado> | null | undefined): ReglasEmpleado {
   return {
     impedirCobrarDeudas: raw?.impedirCobrarDeudas === true,
+    impedirGenerarDeuda: raw?.impedirGenerarDeuda === true,
     mostrarIncidencias: raw?.mostrarIncidencias === true,
     puedeBorrarLinea: raw?.puedeBorrarLinea !== false,
     puedeDescontarse: raw?.puedeDescontarse === true,
