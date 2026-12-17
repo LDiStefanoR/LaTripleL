@@ -322,6 +322,7 @@ export async function restaurarDeudasCajaRecientes() {
       ticket.estado = "vigente";
       ticket.clienteId = clienteId;
       ticket.clienteNombre = ticket.clienteNombre || venta.cliente;
+      if (!ticket.ventaId) ticket.ventaId = venta.id;
       continue;
     }
     const fecha = venta.creadoEn.slice(0, 10);
@@ -339,6 +340,7 @@ export async function restaurarDeudasCajaRecientes() {
       estado: "vigente",
       origen: "tienda",
       medioPago: "cuenta",
+      ventaId: venta.id,
       lineas: (venta.lineas ?? []).map((l) => ({
         nombre: l.nombre,
         codigo: l.codigo,
@@ -350,6 +352,33 @@ export async function restaurarDeudasCajaRecientes() {
   data.ajustes.deudasCajaRestauradasEn = new Date().toISOString();
   await guardarBase(data);
   return data;
+}
+
+/** Completa ventaId en tickets restaurados y deja listos para el panel de deudas. */
+export async function enlazarTicketsConVentasCaja() {
+  const data = await leerBase();
+  const { leerVentasCaja } = await import("@/lib/caja");
+  const ventas = await leerVentasCaja();
+  let cambios = 0;
+  for (const ticket of data.tickets) {
+    if (ticket.ventaId) continue;
+    const nro = String(ticket.numero ?? "").trim();
+    if (!nro) continue;
+    const venta =
+      ventas.find((v) => String(v.numero) === nro && v.clienteId && v.clienteId === ticket.clienteId) ||
+      ventas.find(
+        (v) =>
+          String(v.numero) === nro &&
+          (v.cliente || "").trim().toLowerCase() === (ticket.clienteNombre || "").trim().toLowerCase(),
+      ) ||
+      ventas.find((v) => String(v.numero) === nro);
+    if (!venta) continue;
+    ticket.ventaId = venta.id;
+    if (!ticket.clienteNombre) ticket.clienteNombre = venta.cliente;
+    cambios += 1;
+  }
+  if (cambios > 0) await guardarBase(data);
+  return { cambios };
 }
 
 export async function fusionarClientesDuplicadosPorNombre() {
@@ -365,6 +394,7 @@ export async function fusionarClientesDuplicadosPorNombre() {
 export async function leerCuentas() {
   await restaurarDeudasCajaRecientes();
   await fusionarClientesDuplicadosPorNombre();
+  await enlazarTicketsConVentasCaja();
   return sincronizarUsuariosCuenta();
 }
 

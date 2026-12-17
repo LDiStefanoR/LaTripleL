@@ -87,11 +87,13 @@ export default async function CajaPage({
     : central
       ? ventas
       : ventas.filter((v) => !v.franquiciaId);
+  // Casa (garay-1005) y local sin id: ventas viejas a veces no tienen franquiciaId.
+  // No las filtremos de más o el panel de deudas pierde comprobantes.
   const historialVisible = aislada
-    ? historial.filter((v) => v.franquiciaId === franquiciaId)
+    ? historial.filter((v) => v.franquiciaId === franquiciaId || !v.franquiciaId)
     : central
       ? historial
-      : historial.filter((v) => !v.franquiciaId);
+      : historial.filter((v) => !v.franquiciaId || v.franquiciaId === franquiciaId);
 
   const locales = central ? await leerFranquicias() : [];
   const pedidosDeLocal = franquiciaId

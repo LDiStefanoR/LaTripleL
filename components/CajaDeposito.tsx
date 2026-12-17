@@ -367,14 +367,14 @@ export function CajaDeposito({
         {aviso}
         <div className="mt-6 grid gap-8">
           <GrupoMant titulo="El local">
-            {!franquiciaId && (
-              <button type="button" className={BOTON} onClick={() => setMant("local")}>
-                🏪 Datos del local
-              </button>
-            )}
             {(esAdmin || esSuper || gestionaEmpleados) && (
               <button type="button" className={BOTON} onClick={() => setMant("empleados")}>
                 👥 Empleados
+              </button>
+            )}
+            {!franquiciaId && (
+              <button type="button" className={BOTON} onClick={() => setMant("local")}>
+                🏪 Datos del local
               </button>
             )}
             <button type="button" className={BOTON} onClick={() => setMant("clientes")}>

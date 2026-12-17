@@ -14,8 +14,9 @@ if (!match) {
 }
 
 const major = Number(match[1]);
-const minor = Number(match[2]) + 1;
-const siguiente = `${major}.${minor}.0`;
+const minor = Number(match[2]);
+// Formato X.Y. Tras 3.9 → 4.0 (sin tercer dígito).
+const siguiente = minor >= 9 ? `${major + 1}.0` : `${major}.${minor + 1}`;
 
 writeFileSync(versionFile, texto.replace(/APP_VERSION = "[^"]+"/, `APP_VERSION = "${siguiente}"`));
 

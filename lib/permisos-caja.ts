@@ -5,8 +5,11 @@ export const PERMISOS_CAJA = [
   "clientes",
   "productos",
   "mantenimiento",
+  "empleados",
   "deudas",
   "pedidos",
+  "incidencias",
+  "historialCaja",
   "generarDeuda",
   "cobrar",
 ] as const;
@@ -20,8 +23,11 @@ export const ETIQUETA_PERMISO_CAJA: Record<PermisoCaja, string> = {
   clientes: "Clientes",
   productos: "Productos",
   mantenimiento: "Mantenimiento",
+  empleados: "Gestión de empleados",
   deudas: "Panel de deudas",
   pedidos: "Pedidos de mercadería",
+  incidencias: "Historial de incidencias",
+  historialCaja: "Historial de aperturas y cierres",
   generarDeuda: "Generar ventas en deuda",
   cobrar: "Cobrar e imputar pagos",
 };
@@ -59,7 +65,7 @@ export function permisosCajaDe(
     return [...MENU_LOCAL];
   }
   if (rol !== "caja") return [];
-  // Empleado: solo lo que Leila le marcó. Sin lista = base completa.
+  // Empleado: solo lo que Leila le marcó. Sin lista = base completa (sin empleados/incidencias/historial).
   if (!guardados || guardados.length === 0) return [...BASE_CAJA];
   return PERMISOS_CAJA.filter((permiso) => guardados.includes(permiso));
 }

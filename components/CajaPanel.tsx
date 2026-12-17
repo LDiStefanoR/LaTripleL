@@ -958,7 +958,11 @@ export function CajaPanel({
           onMantenimiento={() => setVista("mantenimiento")}
           onReposicion={esFranquiciada(rol) || franquiciaId ? () => setVista("reposicion") : undefined}
           onFranquicias={esSuper || rol === "operador" ? () => setVista("franquicias") : undefined}
-          onIncidencias={esAdmin || esFranquiciada(rol) ? () => setVista("incidencias") : undefined}
+          onIncidencias={
+            esAdmin || esFranquiciada(rol) || permisos.includes("incidencias")
+              ? () => setVista("incidencias")
+              : undefined
+          }
           onPedidos={esFranquiciada(rol) ? undefined : () => setVista("pedidos")}
           onProveedores={rol === "operador" ? () => setVista("proveedores") : undefined}
           onCompras={rol === "operador" ? () => setVista("compras") : undefined}
@@ -966,9 +970,15 @@ export function CajaPanel({
           onPorcentaje={rol === "operador" ? () => setVista("porcentaje") : undefined}
           onPrecios={rol === "operador" ? () => setVista("precios") : undefined}
           onPedidosFranquicia={rol === "operador" ? () => setVista("pedidosFranquicia") : undefined}
-          onEmpleados={esFranquiciada(rol) ? () => setVista("empleados") : undefined}
+          onEmpleados={
+            esFranquiciada(rol) || permisos.includes("empleados") ? () => setVista("empleados") : undefined
+          }
           onExtracciones={esFranquiciada(rol) || Boolean(franquiciaId) || rol === "caja" || esAdmin ? () => setVista("extracciones") : undefined}
-          onHistorialCaja={rol !== "operador" ? () => setVista("historialCaja") : undefined}
+          onHistorialCaja={
+            esAdmin || esFranquiciada(rol) || permisos.includes("historialCaja")
+              ? () => setVista("historialCaja")
+              : undefined
+          }
           cajaAbierta={cajaAbierta}
           cajaAbiertaPorMi={cajaAbiertaPorMi}
           empleadoCajaAbierta={empleadoCajaAbierta}
@@ -1744,7 +1754,9 @@ export function CajaPanel({
       {vista === "mantenimiento" && (
         <CajaDeposito
           modo="mantenimiento"
-          gestionaEmpleados={esFranquiciada(rol) || rol === "operador"}
+          gestionaEmpleados={
+            esFranquiciada(rol) || rol === "operador" || permisos.includes("empleados")
+          }
           productos={productos}
           proveedores={proveedores}
           pedidos={pedidosProveedor}
@@ -1860,7 +1872,9 @@ export function CajaPanel({
         <div ref={panelDeudas} className="min-h-0 flex-1 overflow-auto px-4 py-3">
           <CajaDeudasPanel
             resumenes={fichas}
-            ventas={ventas}
+            ventas={[...historial, ...ventas].filter(
+              (v, i, arr) => arr.findIndex((x) => x.id === v.id) === i,
+            )}
             puedeCobrar={puedeCobrarDeudasAhora}
             clienteInicialId={deudaAbierta}
             onVolver={() => {
@@ -2266,7 +2280,7 @@ function MenuCaja({
                   onClick={onMantenimiento}
                 />
               )}
-              {onEmpleados && (
+              {(puede("empleados") || onEmpleados) && onEmpleados && (
                 <TarjetaAccion
                   icono={<IconoCliente />}
                   titulo="Empleados"
@@ -2274,9 +2288,16 @@ function MenuCaja({
                   onClick={onEmpleados}
                 />
               )}
-              {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Regularizaciones y borrados de línea" onClick={onIncidencias} />}
+              {(puede("incidencias") || onIncidencias) && onIncidencias && (
+                <TarjetaAccion
+                  icono={<IconoListado />}
+                  titulo="Incidencias"
+                  detalle="Regularizaciones y borrados de línea"
+                  onClick={onIncidencias}
+                />
+              )}
               {onExtracciones && <TarjetaAccion icono={<IconoDeuda />} titulo="Extracciones" detalle="Gastos del día: proveedores, uber, sueldos…" onClick={onExtracciones} />}
-              {onHistorialCaja && (
+              {(puede("historialCaja") || onHistorialCaja) && onHistorialCaja && (
                 <TarjetaAccion
                   icono={<IconoListado />}
                   titulo="Historial de caja"
@@ -2347,8 +2368,23 @@ function MenuCaja({
                 onClick={onMantenimiento}
               />
             )}
-            {onIncidencias && <TarjetaAccion icono={<IconoListado />} titulo="Incidencias" detalle="Borrados de caja y cambios de stock" onClick={onIncidencias} />}
-            {onHistorialCaja && (
+            {(puede("empleados") || onEmpleados) && onEmpleados && (
+              <TarjetaAccion
+                icono={<IconoCliente />}
+                titulo="Empleados"
+                detalle="Alta, usuario, clave y permisos"
+                onClick={onEmpleados}
+              />
+            )}
+            {(puede("incidencias") || onIncidencias) && onIncidencias && (
+              <TarjetaAccion
+                icono={<IconoListado />}
+                titulo="Incidencias"
+                detalle="Borrados de caja y cambios de stock"
+                onClick={onIncidencias}
+              />
+            )}
+            {(puede("historialCaja") || onHistorialCaja) && onHistorialCaja && (
               <TarjetaAccion
                 icono={<IconoListado />}
                 titulo="Historial de caja"

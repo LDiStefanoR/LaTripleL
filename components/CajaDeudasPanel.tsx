@@ -142,17 +142,53 @@ function deudaDesdeResumen(r: ResumenCliente): DeudaCaja {
 
 function ventaDeTicket(ticket: TicketDeuda, ventas: VentaCaja[], cliente: ResumenCliente["cliente"]) {
   const nro = String(ticket.numero ?? "").trim();
+  if (ticket.ventaId) {
+    const porVentaId = ventas.find((v) => v.id === ticket.ventaId);
+    if (porVentaId) return porVentaId;
+  }
   const porId = ventas.find((v) => v.id === ticket.id);
   if (porId) return porId;
   if (nro) {
-    const porNro = ventas.find((v) => String(v.numero) === nro && (v.clienteId === cliente.id || !v.clienteId));
+    const porNro = ventas.find(
+      (v) =>
+        String(v.numero) === nro &&
+        (v.clienteId === cliente.id || !v.clienteId || v.clienteId === ticket.clienteId),
+    );
     if (porNro) return porNro;
     const porNroNombre = ventas.find(
-      (v) => String(v.numero) === nro && v.cliente.trim().toLowerCase() === cliente.nombre.trim().toLowerCase(),
+      (v) =>
+        String(v.numero) === nro &&
+        v.cliente.trim().toLowerCase() === cliente.nombre.trim().toLowerCase(),
     );
     if (porNroNombre) return porNroNombre;
+    const soloNro = ventas.find((v) => String(v.numero) === nro);
+    if (soloNro) return soloNro;
   }
   return null;
+}
+
+/** Si no hay venta de caja enlazada, igual mostramos el ticket de deuda en el listado. */
+function ventaSinteticaDeTicket(ticket: TicketDeuda, cliente: ResumenCliente["cliente"]): VentaCaja {
+  const numero = Number(String(ticket.numero ?? "").replace(/\D/g, "")) || 0;
+  return {
+    id: ticket.ventaId || `ticket:${ticket.id}`,
+    numero,
+    creadoEn: ticket.fecha.includes("T") ? ticket.fecha : `${ticket.fecha}T12:00:00.000Z`,
+    empleado: "",
+    empleadoEmail: "",
+    cliente: ticket.clienteNombre || cliente.nombre,
+    clienteId: ticket.clienteId,
+    formaPago: "deuda",
+    lineas: (ticket.lineas ?? []).map((l) => ({
+      productoId: "",
+      codigo: l.codigo,
+      nombre: l.nombre,
+      cantidad: 1,
+      precio: typeof l.monto === "number" ? l.monto : 0,
+      descontoStock: false,
+    })),
+    total: ticket.total,
+  };
 }
 
 type PasoDetalle = "detalle" | "anular-historial" | "anular-stock" | "nc-historial" | "nc-stock";
@@ -160,11 +196,13 @@ type PasoDetalle = "detalle" | "anular-historial" | "anular-stock" | "nc-histori
 function DetalleFacturaDeuda({
   venta,
   ticket,
+  sinVentaReal = false,
   onCerrar,
   onHecho,
 }: {
   venta: VentaCaja;
   ticket?: TicketDeuda | null;
+  sinVentaReal?: boolean;
   onCerrar: () => void;
   onHecho: (mensaje: string) => void;
 }) {
@@ -339,44 +377,46 @@ function DetalleFacturaDeuda({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="relative" data-menu-factura>
-            <button
-              type="button"
-              className={`${caja.boton} px-3`}
-              aria-label="Más acciones"
-              onClick={(e) => {
-                e.stopPropagation();
-                setMenu((v) => !v);
-              }}
-            >
-              ⋮
-            </button>
-            {menu && !venta.anulada && (
-              <div className="absolute right-0 z-20 mt-1 min-w-[14rem] overflow-hidden rounded-xl border border-neutral-200 bg-white py-1 shadow-lg">
-                <button
-                  type="button"
-                  className="block w-full px-3 py-2 text-left text-sm font-bold text-red-800 hover:bg-red-50"
-                  onClick={() => {
-                    setMenu(false);
-                    setPaso("anular-historial");
-                  }}
-                >
-                  Anular factura
-                </button>
-                <button
-                  type="button"
-                  className="block w-full px-3 py-2 text-left text-sm font-bold text-neutral-900 hover:bg-movipack/5"
-                  onClick={() => {
-                    setMenu(false);
-                    setPaso("nc-historial");
-                  }}
-                >
-                  Nota de crédito
-                  {conCae ? " · ARCA" : ""}
-                </button>
-              </div>
-            )}
-          </div>
+          {!sinVentaReal && (
+            <div className="relative" data-menu-factura>
+              <button
+                type="button"
+                className={`${caja.boton} px-3`}
+                aria-label="Más acciones"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenu((v) => !v);
+                }}
+              >
+                ⋮
+              </button>
+              {menu && !venta.anulada && (
+                <div className="absolute right-0 z-20 mt-1 min-w-[14rem] overflow-hidden rounded-xl border border-neutral-200 bg-white py-1 shadow-lg">
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-2 text-left text-sm font-bold text-red-800 hover:bg-red-50"
+                    onClick={() => {
+                      setMenu(false);
+                      setPaso("anular-historial");
+                    }}
+                  >
+                    Anular factura
+                  </button>
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-2 text-left text-sm font-bold text-neutral-900 hover:bg-movipack/5"
+                    onClick={() => {
+                      setMenu(false);
+                      setPaso("nc-historial");
+                    }}
+                  >
+                    Nota de crédito
+                    {conCae ? " · ARCA" : ""}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           <button type="button" className={caja.boton} onClick={onCerrar}>
             Volver
           </button>
@@ -389,12 +429,17 @@ function DetalleFacturaDeuda({
           {venta.conservarEnListados ? " · conservada en listados de ganancia" : ""}
         </p>
       )}
+      {sinVentaReal && (
+        <p className="mt-3 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
+          Comprobante de deuda. El PDF de caja puede no estar enlazado; el saldo sí cuenta.
+        </p>
+      )}
       {error && <p className={`${caja.avisoErrorPlano} mt-3`}>{error}</p>}
 
       <ul className="mt-4 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
-        {venta.lineas.map((l) => (
+        {venta.lineas.map((l, i) => (
           <li
-            key={`${venta.id}-${l.productoId}`}
+            key={`${venta.id}-${l.codigo}-${i}`}
             className="flex justify-between gap-3 border-b border-neutral-100 px-4 py-3 text-sm last:border-0"
           >
             <span>
@@ -413,6 +458,12 @@ function DetalleFacturaDeuda({
           <span>Total</span>
           <span className="text-movipack">{formatoPesos(venta.total)}</span>
         </li>
+        {ticket && ticket.debe !== ticket.total && (
+          <li className="flex justify-between bg-red-50 px-4 py-3 text-sm font-black text-red-950">
+            <span>Saldo adeudado</span>
+            <span>{formatoPesos(ticket.debe)}</span>
+          </li>
+        )}
       </ul>
 
       {venta.fiscal?.cae && (
@@ -423,34 +474,39 @@ function DetalleFacturaDeuda({
       )}
 
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        <a
-          href={`/caja/comprobante/${venta.id}?formato=a4`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`${caja.boton} flex h-12 items-center justify-center`}
-        >
-          Descargar comprobante original
-        </a>
-        <a
-          href={`/caja/comprobante/${venta.id}?formato=ticket`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={`${caja.boton} flex h-12 items-center justify-center`}
-        >
-          Reimprimir ticket
-        </a>
-        {notas.map((dev) => (
-          <a
-            key={dev.id}
-            href={`/caja/comprobante/${venta.id}?formato=a4&nota=${dev.id}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`${caja.boton} flex h-12 items-center justify-center sm:col-span-2`}
-          >
-            Descargar nota de crédito / cancelatorio {formatoPesos(dev.total)}
-            {dev.fiscal?.cae ? ` · CAE ${dev.fiscal.cae}` : ""}
-          </a>
-        ))}
+        {!sinVentaReal && (
+          <>
+            <a
+              href={`/caja/comprobante/${venta.id}?formato=a4`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${caja.boton} flex h-12 items-center justify-center`}
+            >
+              Descargar comprobante original
+            </a>
+            <a
+              href={`/caja/comprobante/${venta.id}?formato=ticket`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${caja.boton} flex h-12 items-center justify-center`}
+            >
+              Reimprimir ticket
+            </a>
+          </>
+        )}
+        {!sinVentaReal &&
+          notas.map((dev) => (
+            <a
+              key={dev.id}
+              href={`/caja/comprobante/${venta.id}?formato=a4&nota=${dev.id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${caja.boton} flex h-12 items-center justify-center sm:col-span-2`}
+            >
+              Descargar nota de crédito / cancelatorio {formatoPesos(dev.total)}
+              {dev.fiscal?.cae ? ` · CAE ${dev.fiscal.cae}` : ""}
+            </a>
+          ))}
       </div>
     </section>
   );
@@ -497,20 +553,17 @@ export function CajaDeudasPanel({
   const totalLista = conDeuda.reduce((s, r) => s + r.saldoTotal, 0);
 
   const comprobantes = useMemo(() => {
-    if (!abierto) return [] as { key: string; ticket?: TicketDeuda; venta: VentaCaja }[];
+    if (!abierto) return [] as { key: string; ticket?: TicketDeuda; venta: VentaCaja; sinVentaReal?: boolean }[];
     const vistos = new Set<string>();
-    const filas: { key: string; ticket?: TicketDeuda; venta: VentaCaja }[] = [];
-    for (const t of abierto.ticketsVigentes) {
-      const venta = ventaDeTicket(t, ventas, abierto.cliente);
-      if (!venta) continue;
+    const ticketsVistos = new Set<string>();
+    const filas: { key: string; ticket?: TicketDeuda; venta: VentaCaja; sinVentaReal?: boolean }[] = [];
+    for (const t of [...abierto.ticketsVigentes, ...(abierto.ticketsPagados ?? [])]) {
+      if (ticketsVistos.has(t.id)) continue;
+      ticketsVistos.add(t.id);
+      const real = ventaDeTicket(t, ventas, abierto.cliente);
+      const venta = real ?? ventaSinteticaDeTicket(t, abierto.cliente);
       vistos.add(venta.id);
-      filas.push({ key: venta.id, ticket: t, venta });
-    }
-    for (const t of abierto.ticketsPagados ?? []) {
-      const venta = ventaDeTicket(t, ventas, abierto.cliente);
-      if (!venta || vistos.has(venta.id)) continue;
-      vistos.add(venta.id);
-      filas.push({ key: venta.id, ticket: t, venta });
+      filas.push({ key: `t:${t.id}`, ticket: t, venta, sinVentaReal: !real });
     }
     const nombre = abierto.cliente.nombre.trim().toLowerCase();
     for (const v of ventas) {
@@ -526,13 +579,14 @@ export function CajaDeudasPanel({
     return filas.sort((a, b) => b.venta.creadoEn.localeCompare(a.venta.creadoEn));
   }, [abierto, ventas]);
 
-  const factura = facturaId ? comprobantes.find((c) => c.venta.id === facturaId) : null;
+  const factura = facturaId ? comprobantes.find((c) => c.venta.id === facturaId || c.key === facturaId) : null;
 
   if (factura) {
     return (
       <DetalleFacturaDeuda
         venta={factura.venta}
         ticket={factura.ticket}
+        sinVentaReal={factura.sinVentaReal}
         onCerrar={() => setFacturaId(null)}
         onHecho={(mensaje) => {
           setAviso(mensaje);
@@ -581,27 +635,32 @@ export function CajaDeudasPanel({
           {comprobantes.length === 0 && (
             <li className="px-4 py-4 text-sm text-neutral-600">Sin comprobantes vinculados.</li>
           )}
-          {comprobantes.map(({ key, ticket, venta }) => {
+          {comprobantes.map((fila) => {
+            const { key, ticket, venta, sinVentaReal } = fila;
             const anulada = Boolean(venta.anulada);
+            const nro = String(ticket?.numero || venta.numero || "—");
+            const fecha = (ticket?.fecha || venta.creadoEn || "").slice(0, 10);
             return (
               <li key={key} className="border-b border-neutral-100 last:border-0">
                 <button
                   type="button"
-                  onClick={() => setFacturaId(venta.id)}
+                  onClick={() => setFacturaId(key)}
                   className={`flex w-full flex-wrap items-center justify-between gap-2 px-4 py-3 text-left text-sm transition hover:brightness-95 ${
                     anulada ? "bg-[#FFF6C8]" : "bg-white hover:bg-movipack/5"
                   }`}
                 >
                   <span>
                     <span className="font-bold">
-                      Factura {venta.numero}
+                      Factura {nro}
                       {anulada ? " · ANULADO" : ""}
+                      {ticket?.estado === "pagada" ? " · PAGADA" : ""}
                     </span>
                     <span className="text-neutral-500">
                       {" · "}
-                      {venta.creadoEn.slice(0, 10)}
+                      {fecha}
                       {ticket?.descripcion ? ` · ${ticket.descripcion}` : ""}
                       {venta.fiscal?.cae ? " · CAE" : ""}
+                      {sinVentaReal ? " · deuda" : ""}
                     </span>
                   </span>
                   <span className="font-bold">
