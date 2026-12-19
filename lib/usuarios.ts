@@ -7,6 +7,7 @@ import {
   normalizarEmailLogin,
 } from "@/lib/auth-config";
 import { escribirJsonData, leerJsonData } from "@/lib/data-fs";
+import { ID_FRANQUICIA_CASA } from "@/lib/franquicias";
 import { esPermisoCaja } from "@/lib/permisos-caja";
 import { parseTipoCuenta } from "@/lib/tipo-cuenta";
 import type {
@@ -405,7 +406,14 @@ export async function cambiarRolUsuario(id: string, rol: RolUsuario) {
   if (usuario.rol === "admin" && rol !== "admin" && admins.length <= 1) {
     return { error: "Tiene que quedar al menos un administrador activo." as const };
   }
-  usuario.rol = rol;
+  if (rol === "franquiciada" || rol === "franquiciado") {
+    usuario.rol = "franquiciada";
+    usuario.tipoCuenta = undefined;
+    // Sin local propio queda en la casa central; con su propio id quedaría aislada del stock y las ventas de Garay.
+    if (!usuario.franquiciaId) usuario.franquiciaId = ID_FRANQUICIA_CASA;
+  } else {
+    usuario.rol = rol;
+  }
   await escribirArchivo(usuarios);
   return { usuario: sinPassword(usuario) };
 }

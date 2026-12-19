@@ -1008,6 +1008,17 @@ function EmpleadosCaja({
                       excluidosIniciales={p.reglasEmpleado?.clientesBloqueados ?? []}
                     />
                   )}
+                  {esAdmin && p.rol === "caja" && (
+                    <label className="flex items-start gap-2 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm font-bold">
+                      <input type="checkbox" name="responsableLocal" value="1" className="mt-0.5" />
+                      <span>
+                        Responsable del local
+                        <span className="block text-xs font-normal text-neutral-600">
+                          Ve todo el menú del local: carga y edita empleados y sus permisos, cobra y genera deudas.
+                        </span>
+                      </span>
+                    </label>
+                  )}
                   <button type="submit" disabled={pending} className={caja.primario}>
                     Guardar usuario y permisos
                   </button>

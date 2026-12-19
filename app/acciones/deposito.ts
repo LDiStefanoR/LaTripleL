@@ -40,6 +40,7 @@ import {
   buscarUsuarioPorId,
   cambiarEmailUsuario,
   cambiarPasswordUsuario,
+  cambiarRolUsuario,
   crearUsuarioAdmin,
   descuentoFicha,
   eliminarUsuario,
@@ -1085,6 +1086,14 @@ export async function guardarPermisosEmpleadoCaja(form: FormData): Promise<Estad
     }),
   );
   if ("error" in reglas) return { error: reglas.error };
+  if (delOperador && form.get("responsableLocal") === "1") {
+    const ascenso = await cambiarRolUsuario(id, "franquiciada");
+    if ("error" in ascenso) return { error: ascenso.error };
+    revalidar();
+    return {
+      ok: `${nombre || actual.nombre} ahora es responsable del local: ve Empleados, cobra y genera deudas.`,
+    };
+  }
   revalidar();
   return { ok: `Actualizamos a ${nombre || actual.nombre}: usuario, clave y permisos.` };
 }
