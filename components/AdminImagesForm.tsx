@@ -25,7 +25,6 @@ type Borrador = {
   nombre: string;
   seccion: string;
   precio: string;
-  stock: string;
   stockMinimo: string;
   costo: string;
   margen: string;
@@ -63,7 +62,6 @@ export function AdminImagesForm({
     nombre: "",
     seccion: rubros[0]?.clave ?? "",
     precio: "",
-    stock: "",
     stockMinimo: "",
     costo: "",
     margen: "",
@@ -108,7 +106,6 @@ export function AdminImagesForm({
       nombre: producto.nombre,
       seccion: producto.seccion,
       precio: String(precioVisible(producto, ajustePorSeccion)),
-      stock: typeof producto.stock === "number" ? String(producto.stock) : "",
       stockMinimo: typeof producto.stockMinimo === "number" ? String(producto.stockMinimo) : "",
       costo: typeof producto.costo === "number" ? String(producto.costo) : "",
       margen: typeof producto.margen === "number" ? String(producto.margen) : "",
@@ -125,7 +122,6 @@ export function AdminImagesForm({
       nombre: "",
       seccion: seccionFiltro !== "todas" ? seccionFiltro : (rubros[0]?.clave ?? ""),
       precio: "",
-      stock: "",
       stockMinimo: "",
       costo: "",
       margen: "",
@@ -215,7 +211,7 @@ export function AdminImagesForm({
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
         <form
           id="ficha-producto"
-          className="space-y-2"
+          className="space-y-2 lg:sticky lg:top-2 lg:self-start"
           onSubmit={(e) => {
             e.preventDefault();
             onGuardar(e.currentTarget);
@@ -340,17 +336,13 @@ export function AdminImagesForm({
               {elegido?.codigosBarra?.length ? ` (${elegido.codigosBarra.length})` : ""}
             </button>
           </div>
-          <label className="grid grid-cols-[7.5rem_8rem] items-center gap-2 text-sm font-bold">
+          <div className="grid grid-cols-[7.5rem_1fr] items-center gap-2 text-sm font-bold">
             Stock
-            <input
-              name="stock"
-              inputMode="numeric"
-              value={borrador.stock}
-              onChange={(e) => setBorrador({ ...borrador, stock: e.target.value })}
-              placeholder="Sin control"
-              className={campo}
-            />
-          </label>
+            <span className="text-sm font-semibold text-neutral-700">
+              {elegido && typeof elegido.stock === "number" ? `${elegido.stock} u.` : "Sin control"}
+              <span className="block text-[11px] text-neutral-500">Se cambia en Stock → Regularizar stock.</span>
+            </span>
+          </div>
           <label className="grid grid-cols-[7.5rem_8rem] items-center gap-2 text-sm font-bold">
             Mínimo
             <input
@@ -363,7 +355,7 @@ export function AdminImagesForm({
             />
           </label>
           <p className="pl-[7.5rem] text-[11px] font-semibold text-neutral-600">
-            Vacío: el stock no se controla. 0: no se puede vender.
+            Mínimo vacío: sin aviso de reposición.
           </p>
           <label className="flex items-center gap-2 pl-[7.5rem] text-sm font-bold">
             <input
@@ -393,7 +385,7 @@ export function AdminImagesForm({
           </button>
         </form>
 
-        <div className="sm:pr-28">
+        <div className="min-w-0 sm:pr-28">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className={caja.kicker}>Filtrar por sección</p>
             <button
@@ -444,9 +436,9 @@ export function AdminImagesForm({
             <p className={caja.kicker}>Lista de productos</p>
             <span className="text-xs font-semibold text-neutral-600">{listado.length}</span>
           </div>
-          <div className="mt-2 max-h-[28rem] overflow-auto rounded-2xl border border-neutral-200 bg-white">
+          <div className="mt-2 overflow-clip rounded-2xl border border-neutral-200 bg-white">
             <table className="w-full text-left text-sm">
-              <thead className="sticky top-0 bg-neutral-100 text-xs">
+              <thead className="sticky top-0 z-10 bg-neutral-100 text-xs">
                 <tr>
                   <th className="px-2 py-1 font-black">Foto</th>
                   <th className="px-2 py-1 font-black">Código</th>

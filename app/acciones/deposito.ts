@@ -18,7 +18,7 @@ import {
 import { guardarAjustes, leerAjustes } from "@/lib/ajustes";
 import { guardarProductos, leerProductos } from "@/lib/productos";
 import { registrarIncidencia } from "@/lib/incidencias";
-import { guardarStockFranquicia, stockFranquicia } from "@/lib/stock-franquicia";
+import { guardarStockFranquicia, ponerStockFranquiciaEnCero, stockFranquicia } from "@/lib/stock-franquicia";
 import { guardarMedioPago, quitarMedioPago } from "@/lib/medios-pago";
 import { exigirPermisoCaja } from "@/lib/exigir-permiso";
 import { PLAZOS_CREDITO, type PlazoCredito } from "@/lib/credito-cuotas";
@@ -390,6 +390,47 @@ export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposi
   revalidar();
   return {
     ok: `${movimiento.codigo}: el stock pasó de ${antes} a ${movimiento.nuevo}.${aviso}`,
+  };
+}
+
+export async function ponerStockEnCeroCaja(form: FormData): Promise<EstadoDeposito> {
+  const sesion = await getSesion();
+  const permitido =
+    sesion?.rol === "admin" ||
+    sesion?.rol === "operador" ||
+    sesion?.rol === "superadmin" ||
+    esFranquiciada(sesion?.rol);
+  if (!sesion || !permitido) {
+    return { error: "Solo la responsable del local o administración pueden poner todo el stock en 0." };
+  }
+  if (texto(form, "confirmar").toUpperCase() !== "CERO") {
+    return { error: "Escribí CERO para confirmar." };
+  }
+  const productos = await leerProductos();
+  const franquiciaId = await franquiciaOperativa();
+  let unidades = 0;
+  if (franquiciaId && franquiciaId !== ID_FRANQUICIA_CASA) {
+    unidades = await ponerStockFranquiciaEnCero(franquiciaId, productos.map((p) => p.id));
+  } else {
+    for (const producto of productos) {
+      if (typeof producto.stock === "number" && producto.stock > 0) unidades += producto.stock;
+      producto.stock = 0;
+    }
+    await guardarProductos(productos);
+  }
+  const aviso = await incidenciaStockDetalle({
+    email: sesion.email,
+    tipo: "regularizacion",
+    productoCodigo: "TODOS",
+    productoNombre: `Todos los productos (${productos.length})`,
+    stockAnterior: unidades,
+    stockNuevo: 0,
+    motivo: "Stock puesto en 0 para empezar la carga desde cero",
+    destacada: true,
+  });
+  revalidar();
+  return {
+    ok: `Pusimos en 0 el stock de ${productos.length} productos (había ${unidades} unidades). Ya podés cargar escaneando.${aviso}`,
   };
 }
 

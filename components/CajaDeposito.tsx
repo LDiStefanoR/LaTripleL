@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import { Children, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   crearRubro,
@@ -29,6 +29,7 @@ import {
   actualizarInventarioCaja,
   entrarComprobanteCaja,
   regularizarStockCaja,
+  ponerStockEnCeroCaja,
   type EstadoDeposito,
 } from "@/app/acciones/deposito";
 import { guardarDatosLocal, leerDatosLocal } from "@/app/acciones/local";
@@ -125,6 +126,10 @@ type ModoDeposito = "stock" | "mantenimiento" | "clientes" | "productos";
 
 const BOTON = caja.botonAlto;
 const CAMPO = caja.campo;
+
+function normalizarBusqueda(valor: string) {
+  return valor.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
 
 export function CajaDeposito({
   modo,
@@ -305,6 +310,7 @@ export function CajaDeposito({
           setStock("menu");
         }}
         onGuardar={(data) => run(() => regularizarStockCaja(data))}
+        onPonerEnCero={esAdmin || esSuper || gestionaEmpleados ? (data) => run(() => ponerStockEnCeroCaja(data)) : undefined}
       />
     );
   }
@@ -1042,27 +1048,59 @@ function Regularizar({
   aviso,
   onVolver,
   onGuardar,
+  onPonerEnCero,
 }: {
   productos: ProductoCaja[];
   movimientos: RegularizacionStock[];
   pending: boolean;
   aviso: ReactNode;
   onVolver: () => void;
-  onGuardar: (data: FormData) => void;
+  onGuardar: (data: FormData) => Promise<EstadoDeposito>;
+  onPonerEnCero?: (data: FormData) => Promise<EstadoDeposito>;
 }) {
   const [q, setQ] = useState("");
   const [elegido, setElegido] = useState<string | null>(null);
   const [contado, setContado] = useState("");
   const [motivo, setMotivo] = useState("");
   const [errorLocal, setErrorLocal] = useState("");
-  const lista = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    const base = t
-      ? productos.filter((p) => p.nombre.toLowerCase().includes(t) || p.codigo.toLowerCase().includes(t))
-      : productos;
-    return base.slice(0, 12);
+  const [cargaRapida, setCargaRapida] = useState(false);
+  const [confirmarCero, setConfirmarCero] = useState<string | null>(null);
+  const buscador = useRef<HTMLInputElement>(null);
+  const cantidad = useRef<HTMLInputElement>(null);
+  const coincidencias = useMemo(() => {
+    const t = normalizarBusqueda(q.trim());
+    if (!t) return productos;
+    return productos.filter(
+      (p) =>
+        normalizarBusqueda(p.nombre).includes(t) ||
+        normalizarBusqueda(p.codigo).includes(t) ||
+        (p.codigosBarra ?? []).some((c) => normalizarBusqueda(c).includes(t)),
+    );
   }, [productos, q]);
+  const lista = coincidencias.slice(0, 12);
   const producto = productos.find((p) => p.id === elegido) ?? null;
+
+  function elegir(p: ProductoCaja) {
+    setElegido(p.id);
+    setContado(cargaRapida ? "" : p.stock == null ? "" : String(p.stock));
+    setMotivo("");
+    setErrorLocal("");
+    requestAnimationFrame(() => {
+      cantidad.current?.focus();
+      cantidad.current?.select();
+    });
+  }
+
+  function elegirConEnter() {
+    const t = q.trim().toLowerCase();
+    if (!t) return;
+    const exacto = productos.find(
+      (p) => p.codigo.toLowerCase() === t || (p.codigosBarra ?? []).some((c) => c.toLowerCase() === t),
+    );
+    const unico = exacto ?? (coincidencias.length === 1 ? coincidencias[0] : null);
+    if (unico) elegir(unico);
+    else if (coincidencias.length === 0) setErrorLocal(`No encontramos "${q.trim()}". Probá con el nombre o el código.`);
+  }
   const stockActual = producto && typeof producto.stock === "number" ? producto.stock : null;
   const nuevo = Math.round(Number(String(contado).replace(",", ".")));
   const baja =
@@ -1085,13 +1123,35 @@ function Regularizar({
       </p>
       <div className="mt-3">{aviso}</div>
       {errorLocal && <p className={`${caja.avisoErrorPlano} mt-3`}>{errorLocal}</p>}
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Buscar por nombre o código"
-        className={`${CAMPO} mt-3 max-w-md`}
-      />
-      <ul className="mt-2 max-h-64 overflow-auto overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <input
+          ref={buscador}
+          autoFocus
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setErrorLocal("");
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            elegirConEnter();
+          }}
+          placeholder="Escaneá el código de barras o buscá por nombre o código"
+          className={`${CAMPO} max-w-md flex-1`}
+        />
+        <label className="flex items-center gap-2 text-sm font-bold">
+          <input type="checkbox" checked={cargaRapida} onChange={(e) => setCargaRapida(e.target.checked)} />
+          Carga rápida
+        </label>
+      </div>
+      <p className="mt-1 text-xs font-semibold text-neutral-500">
+        {q.trim() ? `${coincidencias.length} coincidencias` : `${productos.length} productos`}
+        {cargaRapida
+          ? " · Carga rápida: escaneás, ponés la cantidad, Enter y vuelve al buscador. El motivo se completa solo."
+          : " · Con el lector, Enter elige el producto."}
+      </p>
+      <ul className="mt-2 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
         {lista.map((p) => (
           <li key={p.id}>
             <button
@@ -1099,12 +1159,7 @@ function Regularizar({
               className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm ${
                 elegido === p.id ? "bg-movipack/10" : "hover:bg-movipack/5"
               }`}
-              onClick={() => {
-                setElegido(p.id);
-                setContado(p.stock == null ? "" : String(p.stock));
-                setMotivo("");
-                setErrorLocal("");
-              }}
+              onClick={() => elegir(p)}
             >
               <span>
                 {p.codigo} · {nombreVitrina(p.nombre)}
@@ -1113,6 +1168,7 @@ function Regularizar({
             </button>
           </li>
         ))}
+        {lista.length === 0 && <li className="px-3 py-4 text-sm text-neutral-500">Sin resultados.</li>}
       </ul>
       {producto && (
         <form
@@ -1129,7 +1185,8 @@ function Regularizar({
               setErrorLocal("Si descontás mercadería, el motivo de la incidencia es obligatorio.");
               return;
             }
-            if (aumento && motivo.trim().length < 3) {
+            const motivoFinal = motivo.trim() || (cargaRapida && !baja ? "Carga de stock" : "");
+            if (aumento && motivoFinal.length < 3) {
               setErrorLocal("Indicá por qué aumentás el stock (ej. hallazgo, ajuste de conteo).");
               return;
             }
@@ -1137,9 +1194,17 @@ function Regularizar({
             const data = new FormData();
             data.set("productoId", producto.id);
             data.set("contado", String(nuevo));
-            data.set("motivo", motivo.trim());
-            onGuardar(data);
-            setMotivo("");
+            data.set("motivo", motivoFinal);
+            void onGuardar(data).then((resultado) => {
+              if (!resultado?.ok) return;
+              setMotivo("");
+              if (cargaRapida) {
+                setElegido(null);
+                setContado("");
+                setQ("");
+                buscador.current?.focus();
+              }
+            });
           }}
         >
           <p className="text-sm font-bold">
@@ -1153,6 +1218,7 @@ function Regularizar({
           <label className="text-sm font-bold">
             Stock contado
             <input
+              ref={cantidad}
               value={contado}
               onChange={(e) => setContado(e.target.value.replace(/[^\d]/g, ""))}
               inputMode="numeric"
@@ -1161,12 +1227,16 @@ function Regularizar({
             />
           </label>
           <label className={`text-sm font-bold ${baja ? "text-cape" : ""}`}>
-            {baja ? "Motivo del descuento (obligatorio · incidencia destacada)" : "Motivo / razón del ajuste"}
+            {baja
+              ? "Motivo del descuento (obligatorio · incidencia destacada)"
+              : cargaRapida
+                ? "Motivo (opcional en carga rápida)"
+                : "Motivo / razón del ajuste"}
             <textarea
               value={motivo}
               onChange={(e) => setMotivo(e.target.value)}
-              rows={3}
-              required
+              rows={cargaRapida && !baja ? 1 : 3}
+              required={baja || !cargaRapida}
               placeholder={
                 baja
                   ? "Ej. rotura, vencido, error de carga, merma…"
@@ -1187,6 +1257,57 @@ function Regularizar({
       <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>
         Volver
       </button>
+      {onPonerEnCero && (
+        <div className="mt-8 rounded-2xl border border-cape/40 bg-red-50 p-4">
+          <h3 className="text-lg font-black text-cape">Poner todo el stock en 0</h3>
+          <p className="mt-1 text-sm text-neutral-700">
+            Deja todos los productos en 0 para empezar a cargar desde cero con el buscador de arriba. Mientras tanto,
+            la caja no deja vender productos en 0 salvo que esté permitida la venta sin stock. Queda registrado como incidencia.
+          </p>
+          {confirmarCero == null ? (
+            <button type="button" className={`${caja.peligroAlto} mt-3`} onClick={() => setConfirmarCero("")}>
+              Poner todo en 0
+            </button>
+          ) : (
+            <form
+              className="mt-3 flex flex-wrap items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const data = new FormData();
+                data.set("confirmar", confirmarCero);
+                void onPonerEnCero(data).then((resultado) => {
+                  if (!resultado?.ok) return;
+                  setConfirmarCero(null);
+                  setElegido(null);
+                  setQ("");
+                  setCargaRapida(true);
+                  buscador.current?.focus();
+                });
+              }}
+            >
+              <label className="text-sm font-bold">
+                Escribí CERO para confirmar
+                <input
+                  autoFocus
+                  value={confirmarCero}
+                  onChange={(e) => setConfirmarCero(e.target.value)}
+                  className={`${CAMPO} mt-1 w-40`}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={pending || confirmarCero.trim().toUpperCase() !== "CERO"}
+                className={`${caja.peligroAlto} disabled:opacity-50`}
+              >
+                {pending ? "Poniendo en 0…" : "Confirmar"}
+              </button>
+              <button type="button" className={caja.boton} onClick={() => setConfirmarCero(null)}>
+                Cancelar
+              </button>
+            </form>
+          )}
+        </div>
+      )}
       {movimientos.length > 0 && (
         <>
           <h3 className="mt-8 text-lg font-black">Últimos cambios</h3>

@@ -357,7 +357,6 @@ export async function guardarFichaProducto(
   const codigo = String(form.get("codigo") ?? "").trim();
   const seccion = String(form.get("seccion") ?? "").trim();
   const bruto = Number(String(form.get("precio") ?? "").replace(/[^\d]/g, ""));
-  const stockRaw = String(form.get("stock") ?? "").trim();
   const costoRaw = String(form.get("costo") ?? "").trim();
   const margenRaw = String(form.get("margen") ?? "").trim();
   const minimoRaw = String(form.get("stockMinimo") ?? "").trim();
@@ -370,15 +369,6 @@ export async function guardarFichaProducto(
   if (!codigo) return { error: "Ingresá un código." };
   if (!Number.isFinite(bruto) || bruto < 1) {
     return { error: "Ingresá un precio válido." };
-  }
-
-  let stock: number | undefined;
-  if (stockRaw !== "") {
-    const n = Number(stockRaw.replace(",", "."));
-    if (!Number.isFinite(n) || n < 0) {
-      return { error: "El stock no puede ser negativo." };
-    }
-    stock = Math.round(n);
   }
 
   let costo: number | undefined;
@@ -443,7 +433,6 @@ export async function guardarFichaProducto(
       precioPromo: 0,
       precioSuper: 0,
       mostrarEnCaja,
-      ...(stock !== undefined ? { stock } : {}),
       ...(costo !== undefined ? { costo } : {}),
       ...(margen.margen !== undefined ? { margen: margen.margen } : {}),
       ...(minimo.valor !== undefined ? { stockMinimo: minimo.valor } : {}),
@@ -461,8 +450,6 @@ export async function guardarFichaProducto(
   producto.seccion = seccion;
   producto.precio = precio;
   producto.mostrarEnCaja = mostrarEnCaja;
-  if (stock === undefined) delete producto.stock;
-  else producto.stock = stock;
   if (costo === undefined) delete producto.costo;
   else producto.costo = costo;
   if (margen.margen === undefined) delete producto.margen;

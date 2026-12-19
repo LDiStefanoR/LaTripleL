@@ -24,6 +24,18 @@ export async function guardarStockFranquicia(franquiciaId: string, productoId: s
   return local[productoId];
 }
 
+/** Deja en 0 todos los productos del local. Devuelve las unidades que había. */
+export async function ponerStockFranquiciaEnCero(franquiciaId: string, productoIds: string[]) {
+  const mapa = await leerStockFranquicias();
+  let unidades = 0;
+  for (const valor of Object.values(mapa[franquiciaId] ?? {})) {
+    if (typeof valor === "number" && valor > 0) unidades += valor;
+  }
+  mapa[franquiciaId] = Object.fromEntries(productoIds.map((id) => [id, 0]));
+  await escribirJsonData(ARCHIVO, mapa);
+  return unidades;
+}
+
 export async function aplicarStockFranquicia(
   franquiciaId: string,
   movimientos: { productoId: string; cantidad: number }[],
