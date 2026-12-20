@@ -381,7 +381,6 @@ export function CajaPanel({
   const total = lineas.reduce((suma, l) => suma + precioDeLinea(l, precioEnvio) * l.cantidad, 0);
   const unidades = lineas.reduce((suma, l) => suma + l.cantidad, 0);
   const ventasOk = ventas.filter((v) => !v.anulada);
-  const totalDia = ventasOk.reduce((suma, v) => suma + v.total, 0);
   const hoyCaja = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
   const diaCaja = (iso: string) =>
     new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date(iso));
@@ -392,7 +391,15 @@ export function CajaPanel({
     cajaAbierta && Boolean(estadoCaja.apertura) && estadoCaja.apertura!.empleadoId !== cajaUsuarioId;
   const aperturaHoy = estadoCaja.apertura?.total ?? 0;
   const empleadoCajaAbierta = estadoCaja.apertura?.empleado ?? "";
-  const ventasEmpleadoHoy = ventasOk.filter(
+  const emailSesion = (empleadoTurno?.email ?? "").toLowerCase();
+  const ventasMiasHoy = ventasOk.filter((v) => emailSesion && v.empleadoEmail.toLowerCase() === emailSesion);
+  const totalMioHoy = ventasMiasHoy.reduce((suma, v) => suma + v.total, 0);
+  // El arqueo cuenta solo lo vendido desde la apertura del turno abierto, no todo el día.
+  const inicioTurno = estadoCaja.apertura?.creadoEn ?? null;
+  const ventasTurno = inicioTurno
+    ? historial.filter((v) => !v.anulada && v.creadoEn >= inicioTurno)
+    : ventasOk;
+  const ventasEmpleadoTurno = ventasTurno.filter(
     (v) => empleadoTurno && v.empleadoEmail.toLowerCase() === empleadoTurno.email.toLowerCase(),
   );
   const esContado = (forma: string) => {
@@ -400,14 +407,17 @@ export function CajaPanel({
     if (medio) return Boolean(medio.efectivo) && !medio.electronico && !medio.mixto;
     return !/deuda|mixto|electr|transfer|tarjeta|qr|mercado/i.test(forma);
   };
-  const totalEmpleado = ventasEmpleadoHoy.reduce((suma, v) => suma + v.total, 0);
+  const totalEmpleado = ventasEmpleadoTurno.reduce((suma, v) => suma + v.total, 0);
   const esTransferencia = (forma: string) => {
     if (esContado(forma)) return false;
     if (/deuda/i.test(forma)) return false;
     return true;
   };
-  const contadoDia = ventasOk.filter((v) => esContado(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
-  const transferenciaDia = ventasOk.filter((v) => esTransferencia(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
+  const contadoTurno = ventasTurno.filter((v) => esContado(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
+  const transferenciaTurno = ventasTurno
+    .filter((v) => esTransferencia(v.formaPago))
+    .reduce((suma, v) => suma + v.total, 0);
+  const totalTurno = ventasTurno.reduce((suma, v) => suma + v.total, 0);
   const ultima = ventasOk[0] ?? null;
 
   useEffect(() => {
@@ -918,7 +928,7 @@ export function CajaPanel({
           </span>
         </p>
         <p className={caja.meta}>
-          Hoy {formatoPesos(totalDia)} · {ventasOk.length} ventas
+          Hoy {formatoPesos(totalMioHoy)} · {ventasMiasHoy.length} ventas
         </p>
         {rol !== "operador" && cajaAbiertaPorMi && (
           <button
@@ -1401,14 +1411,14 @@ export function CajaPanel({
         <CajaArqueo
           tipo={turno}
           billetes={arqueo.billetes.length > 0 ? arqueo.billetes : [100, 200, 500, 1000, 2000, 10000, 20000]}
-          ventasContado={contadoDia}
-          ventasTransferencia={transferenciaDia}
-          ventasTotales={totalDia}
+          ventasContado={contadoTurno}
+          ventasTransferencia={transferenciaTurno}
+          ventasTotales={totalTurno}
           ventasEmpleado={totalEmpleado}
           apertura={aperturaHoy}
           modoCambioUsuario={cambioUsuarioPendiente && turno === "apertura"}
           empleadoAnterior={empleadoCajaAbierta}
-          ventas={ventasOk.map((v) => ({
+          ventas={ventasTurno.map((v) => ({
             id: v.id,
             numero: v.numero,
             cliente: v.cliente,

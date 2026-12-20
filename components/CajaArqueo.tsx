@@ -22,11 +22,11 @@ export function CajaArqueo({
 }: {
   tipo: "apertura" | "cierre";
   billetes: number[];
-  /** Efectivo / contado del día (suma a lo esperado en caja). */
+  /** Efectivo / contado del turno (suma a lo esperado en caja). */
   ventasContado: number;
-  /** Transferencias y medios electrónicos del día. */
+  /** Transferencias y medios electrónicos del turno. */
   ventasTransferencia?: number;
-  /** Todas las ventas cobradas + deuda del día. */
+  /** Todas las ventas cobradas + deuda del turno. */
   ventasTotales?: number;
   ventasEmpleado: number;
   ventas?: { id: string; numero: number; cliente: string; total: number; formaPago: string }[];
@@ -129,10 +129,10 @@ export function CajaArqueo({
         {tipo === "cierre" && !modoCambioUsuario && (
           <>
             <div className="mt-4 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm">
-              <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">Reporte del día</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-neutral-500">Reporte del turno (desde la apertura)</p>
               <ul className="mt-2 space-y-1">
                 <li className="flex justify-between gap-3">
-                  <span>Ventas totales del día</span>
+                  <span>Ventas totales del turno</span>
                   <span className="font-bold">{formatoPesos(ventasTotales)}</span>
                 </li>
                 <li className="flex justify-between gap-3">

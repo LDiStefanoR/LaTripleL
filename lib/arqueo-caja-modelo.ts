@@ -38,7 +38,7 @@ export function totalConteo(conteo: ConteoBillete[]) {
   return conteo.reduce((suma, item) => suma + item.valor * item.cantidad, 0);
 }
 
-/** Efectivo esperado al cierre: apertura del turno + ventas de contado del día. */
+/** Efectivo esperado al cierre: apertura del turno + ventas de contado desde esa apertura. */
 export function efectivoEsperado(apertura: number, ventasContado: number) {
   return Math.max(0, Math.round(apertura) + Math.round(ventasContado));
 }
