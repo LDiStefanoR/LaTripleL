@@ -47,7 +47,7 @@ export async function leerJsonData<T>(nombre: string, vacio: T): Promise<T> {
   // En Vercel cada función tiene su propia memoria. Si leemos de acá,
   // el catálogo sigue mostrando el JSON del repo aunque otra instancia
   // ya haya guardado la foto nueva en Blob/Turso.
-  if (!process.env.VERCEL) {
+  if (!process.env.VERCEL && remotoActivo()) {
     const enMemoria = memoria.get(nombre);
     if (enMemoria) return parsear(enMemoria, vacio);
   }

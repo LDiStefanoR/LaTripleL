@@ -8,6 +8,7 @@ import {
   registrarArqueo,
   registrarCambioUsuario,
   type ConteoBillete,
+  type DesgloseMedioArqueo,
 } from "@/lib/arqueo-caja";
 import { registrarIncidencia } from "@/lib/incidencias";
 import { puedeCobrar } from "@/lib/roles";
@@ -53,33 +54,64 @@ export async function guardarArqueoCaja(form: FormData): Promise<EstadoTurno> {
   } catch {
     return { error: "El conteo no se pudo leer." };
   }
-  const dejaEnCaja = Math.round(Number(String(form.get("dejaEnCaja") ?? "").replace(/\D/g, "")) || 0);
-  const extraccionPosterior = Math.round(
-    Number(String(form.get("extraccionPosterior") ?? "").replace(/\D/g, "")) || 0,
+  const conteoLimpio = conteo
+    .map((item) => ({
+      valor: Math.round(Number(item.valor) || 0),
+      cantidad: Math.max(0, Math.round(Number(item.cantidad) || 0)),
+    }))
+    .filter((item) => item.valor > 0);
+  const sumaBilletes = conteoLimpio.reduce((s, item) => s + item.valor * item.cantidad, 0);
+  const totalDeclaradoInput = Math.round(
+    Number(String(form.get("totalDeclarado") ?? "").replace(/\D/g, "")) || 0,
   );
+  const totalEfectivo = sumaBilletes > 0 ? sumaBilletes : totalDeclaradoInput;
+  const haraExtraccion = String(form.get("haraExtraccion") ?? "") === "1";
+  const extraccionPosterior = haraExtraccion
+    ? Math.round(Number(String(form.get("extraccionPosterior") ?? "").replace(/\D/g, "")) || 0)
+    : 0;
+  if (tipo === "cierre" && haraExtraccion && extraccionPosterior <= 0) {
+    return { error: "Ingresá el monto de la extracción o marcá que no harás extracción." };
+  }
+  if (tipo === "cierre" && extraccionPosterior > totalEfectivo) {
+    return { error: "La extracción no puede superar el efectivo declarado al cierre." };
+  }
+  const dejaEnCaja = tipo === "cierre" ? Math.max(0, totalEfectivo - extraccionPosterior) : 0;
+  const conceptoExtraccion = haraExtraccion ? String(form.get("conceptoExtraccion") ?? "").trim() : "";
+  let ventasPorMedio: DesgloseMedioArqueo[] | undefined;
+  const rawPorMedio = form.get("ventasPorMedio");
+  if (typeof rawPorMedio === "string" && rawPorMedio.trim()) {
+    try {
+      const parsed = JSON.parse(rawPorMedio);
+      if (Array.isArray(parsed)) ventasPorMedio = parsed;
+    } catch {
+      /* se reconstruye desde las ventas si hiciera falta */
+    }
+  }
   const movimiento = await registrarArqueo({
     tipo,
     empleadoId: usuario.id,
     empleado: usuario.nombre,
-    conteo: conteo.map((item) => ({
-      valor: Math.round(Number(item.valor) || 0),
-      cantidad: Math.max(0, Math.round(Number(item.cantidad) || 0)),
-    })).filter((item) => item.valor > 0),
+    conteo: conteoLimpio,
+    totalDeclarado: totalDeclaradoInput,
     ventasContado: Math.round(Number(form.get("ventasContado") ?? 0) || 0),
     ventasEmpleado: Math.round(Number(form.get("ventasEmpleado") ?? 0) || 0),
+    ventasTotales: Math.round(Number(form.get("ventasTotales") ?? 0) || 0),
+    cantidadVentas: Math.round(Number(form.get("cantidadVentas") ?? 0) || 0),
+    ventasPorMedio,
     dejaEnCaja: tipo === "cierre" ? dejaEnCaja : undefined,
     extraccionPosterior: tipo === "cierre" ? extraccionPosterior : undefined,
+    conceptoExtraccion: tipo === "cierre" && conceptoExtraccion ? conceptoExtraccion : undefined,
   });
   revalidar();
   const extra =
-    tipo === "cierre" && (dejaEnCaja > 0 || extraccionPosterior > 0)
-      ? ` Deja ${dejaEnCaja.toLocaleString("es-AR")}${extraccionPosterior > 0 ? ` · extracción post. ${extraccionPosterior.toLocaleString("es-AR")}` : ""}.`
+    tipo === "cierre"
+      ? `${extraccionPosterior > 0 ? ` Extracción ${extraccionPosterior.toLocaleString("es-AR")}.` : ""} Queda en caja ${dejaEnCaja.toLocaleString("es-AR")}.`
       : "";
   return {
     ok:
       tipo === "apertura"
         ? `Caja abierta con ${movimiento.total.toLocaleString("es-AR")}.`
-        : `Caja cerrada. Contado ${movimiento.total.toLocaleString("es-AR")}. Diferencia ${movimiento.diferencia.toLocaleString("es-AR")}.${extra}`,
+        : `Caja cerrada. Declarado ${movimiento.total.toLocaleString("es-AR")}. Diferencia ${movimiento.diferencia.toLocaleString("es-AR")}.${extra}`,
   };
 }
 
@@ -133,6 +165,16 @@ export async function continuarTrasCambioUsuario(form: FormData): Promise<Estado
     }))
     .filter((item) => item.valor > 0);
 
+  let ventasPorMedio: DesgloseMedioArqueo[] | undefined;
+  const rawPorMedio = form.get("ventasPorMedio");
+  if (typeof rawPorMedio === "string" && rawPorMedio.trim()) {
+    try {
+      const parsed = JSON.parse(rawPorMedio);
+      if (Array.isArray(parsed)) ventasPorMedio = parsed;
+    } catch {
+      /* se reconstruye desde las ventas si hiciera falta */
+    }
+  }
   const anterior = {
     id: estado.apertura.empleadoId,
     nombre: estado.apertura.empleado,
@@ -143,6 +185,9 @@ export async function continuarTrasCambioUsuario(form: FormData): Promise<Estado
     conteo: limpio,
     ventasContado: Math.round(Number(form.get("ventasContado") ?? 0) || 0),
     ventasEmpleadoAnterior: Math.round(Number(form.get("ventasEmpleado") ?? 0) || 0),
+    ventasTotales: Math.round(Number(form.get("ventasTotales") ?? 0) || 0),
+    cantidadVentas: Math.round(Number(form.get("cantidadVentas") ?? 0) || 0),
+    ventasPorMedio,
   });
   revalidar();
   return {

@@ -13,7 +13,7 @@ import {
 import { guardarCostoMargenCaja, guardarMargenGananciaCaja, guardarPrecioPublicoCaja } from "@/app/acciones/deposito";
 import { registrarIncidenciaCaja } from "@/app/acciones/turno";
 import { CajaArqueo, HistorialArqueoCaja, PanelIncidencias } from "@/components/CajaArqueo";
-import { estadoCajaActual, type ArqueoCaja } from "@/lib/arqueo-caja-modelo";
+import { desglosarVentasPorMedio, estadoCajaActual, type ArqueoCaja } from "@/lib/arqueo-caja-modelo";
 import { CajaCierre, type ComprobanteCaja, type PagoCierre } from "@/components/CajaCierre";
 import { salir } from "@/app/acciones/auth";
 import { ID_LINEA_ENVIO } from "@/lib/carrito";
@@ -399,25 +399,15 @@ export function CajaPanel({
   const ventasTurno = inicioTurno
     ? historial.filter((v) => !v.anulada && v.creadoEn >= inicioTurno)
     : ventasOk;
+  const titularTurno =
+    (estadoCaja.apertura
+      ? personas.find((p) => p.id === estadoCaja.apertura?.empleadoId)
+      : undefined) ?? empleadoTurno;
   const ventasEmpleadoTurno = ventasTurno.filter(
-    (v) => empleadoTurno && v.empleadoEmail.toLowerCase() === empleadoTurno.email.toLowerCase(),
+    (v) => titularTurno && v.empleadoEmail.toLowerCase() === titularTurno.email.toLowerCase(),
   );
-  const esContado = (forma: string) => {
-    const medio = mediosPago.find((m) => m.nombre.toLowerCase() === forma.toLowerCase());
-    if (medio) return Boolean(medio.efectivo) && !medio.electronico && !medio.mixto;
-    return !/deuda|mixto|electr|transfer|tarjeta|qr|mercado/i.test(forma);
-  };
   const totalEmpleado = ventasEmpleadoTurno.reduce((suma, v) => suma + v.total, 0);
-  const esTransferencia = (forma: string) => {
-    if (esContado(forma)) return false;
-    if (/deuda/i.test(forma)) return false;
-    return true;
-  };
-  const contadoTurno = ventasTurno.filter((v) => esContado(v.formaPago)).reduce((suma, v) => suma + v.total, 0);
-  const transferenciaTurno = ventasTurno
-    .filter((v) => esTransferencia(v.formaPago))
-    .reduce((suma, v) => suma + v.total, 0);
-  const totalTurno = ventasTurno.reduce((suma, v) => suma + v.total, 0);
+  const resumenTurno = desglosarVentasPorMedio(ventasTurno, mediosPago);
   const ultima = ventasOk[0] ?? null;
 
   useEffect(() => {
@@ -985,7 +975,7 @@ export function CajaPanel({
           }
           onExtracciones={esFranquiciada(rol) || Boolean(franquiciaId) || rol === "caja" || esAdmin ? () => setVista("extracciones") : undefined}
           onHistorialCaja={
-            esAdmin || esFranquiciada(rol) || permisos.includes("historialCaja")
+            esAdmin || rol === "operador" || esFranquiciada(rol) || permisos.includes("historialCaja")
               ? () => setVista("historialCaja")
               : undefined
           }
@@ -1411,9 +1401,10 @@ export function CajaPanel({
         <CajaArqueo
           tipo={turno}
           billetes={arqueo.billetes.length > 0 ? arqueo.billetes : [100, 200, 500, 1000, 2000, 10000, 20000]}
-          ventasContado={contadoTurno}
-          ventasTransferencia={transferenciaTurno}
-          ventasTotales={totalTurno}
+          ventasContado={resumenTurno.ventasEfectivo}
+          ventasTotales={resumenTurno.ventasTotales}
+          cantidadVentas={resumenTurno.cantidadVentas}
+          ventasPorMedio={resumenTurno.porMedio}
           ventasEmpleado={totalEmpleado}
           apertura={aperturaHoy}
           modoCambioUsuario={cambioUsuarioPendiente && turno === "apertura"}
@@ -1487,8 +1478,10 @@ export function CajaPanel({
       {vista === "historialCaja" && (
         <HistorialArqueoCaja
           movimientos={arqueo.movimientos}
+          ventas={historial}
+          mediosPago={mediosPago}
           onVolver={() => setVista("inicio")}
-          onAbrirCierre={() => setTurno(cajaAbiertaPorMi ? "cierre" : "apertura")}
+          onAbrirCierre={cajaAbierta ? () => setTurno("cierre") : undefined}
         />
       )}
       {vista === "cierre" && (
@@ -2237,6 +2230,14 @@ function MenuCaja({
             {onMantenimiento && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Local, productos, web, ARCA y más" onClick={onMantenimiento} />}
             {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Otros locales" detalle="Alta, datos y activar o pausar" onClick={onFranquicias} />}
             {onPedidosFranquicia && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicias" detalle="Llegan sin proveedor. Vos comprás y ponés el costo" onClick={onPedidosFranquicia} />}
+            {onHistorialCaja && (
+              <TarjetaAccion
+                icono={<IconoListado />}
+                titulo="Historial de caja"
+                detalle="Aperturas, cierres y desglose por medio de pago"
+                onClick={onHistorialCaja}
+              />
+            )}
           </div>
         </div>
       </div>

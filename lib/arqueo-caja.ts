@@ -9,18 +9,24 @@ import {
   totalConteo,
   type ArqueoCaja,
   type ConteoBillete,
+  type DesgloseMedioArqueo,
   type MotivoArqueo,
 } from "@/lib/arqueo-caja-modelo";
 
 export {
   BILLETES_BASE,
+  desglosarVentasPorMedio,
   efectivoEsperado,
   estadoCajaActual,
+  resumenTurnoDeCierre,
   totalConteo,
   type ArqueoCaja,
   type ConteoBillete,
+  type DesgloseMedioArqueo,
   type EstadoCaja,
+  type MedioPagoArqueo,
   type MotivoArqueo,
+  type VentaResumenArqueo,
 } from "@/lib/arqueo-caja-modelo";
 
 type ArchivoArqueo = {
@@ -58,10 +64,15 @@ export async function registrarArqueo(datos: {
   empleadoId: string;
   empleado: string;
   conteo: ConteoBillete[];
+  totalDeclarado?: number;
   ventasContado: number;
   ventasEmpleado: number;
+  ventasTotales?: number;
+  cantidadVentas?: number;
+  ventasPorMedio?: DesgloseMedioArqueo[];
   dejaEnCaja?: number;
   extraccionPosterior?: number;
+  conceptoExtraccion?: string;
   motivo?: MotivoArqueo;
   cierreAutomatico?: boolean;
   empleadoAnteriorId?: string;
@@ -72,7 +83,13 @@ export async function registrarArqueo(datos: {
 }) {
   const actual = await leerArqueo();
   const hoy = hoyArgentina();
-  const total = totalConteo(datos.conteo);
+  const sumaBilletes = totalConteo(datos.conteo);
+  const total =
+    sumaBilletes > 0
+      ? sumaBilletes
+      : typeof datos.totalDeclarado === "number"
+        ? Math.max(0, Math.round(datos.totalDeclarado))
+        : 0;
   const estado = estadoCajaActual(actual.movimientos);
   const apertura =
     typeof datos.aperturaForzada === "number"
@@ -96,12 +113,16 @@ export async function registrarArqueo(datos: {
     total,
     ventasContado: datos.ventasContado,
     ventasEmpleado: datos.ventasEmpleado,
+    ventasTotales: datos.tipo === "cierre" ? datos.ventasTotales : undefined,
+    cantidadVentas: datos.tipo === "cierre" ? datos.cantidadVentas : undefined,
+    ventasPorMedio: datos.tipo === "cierre" ? datos.ventasPorMedio : undefined,
     apertura,
     esperado,
     diferencia: datos.tipo === "cierre" ? total - esperado : 0,
     dejaEnCaja: typeof datos.dejaEnCaja === "number" ? Math.max(0, Math.round(datos.dejaEnCaja)) : undefined,
     extraccionPosterior:
       typeof datos.extraccionPosterior === "number" ? Math.max(0, Math.round(datos.extraccionPosterior)) : undefined,
+    conceptoExtraccion: datos.conceptoExtraccion?.trim() || undefined,
     motivo: datos.motivo ?? "normal",
     cierreAutomatico: datos.cierreAutomatico === true,
     empleadoAnteriorId: datos.empleadoAnteriorId,
@@ -123,6 +144,9 @@ export async function registrarCambioUsuario(datos: {
   conteo: ConteoBillete[];
   ventasContado: number;
   ventasEmpleadoAnterior: number;
+  ventasTotales?: number;
+  cantidadVentas?: number;
+  ventasPorMedio?: DesgloseMedioArqueo[];
 }) {
   const total = totalConteo(datos.conteo);
   const estado = estadoCajaActual((await leerArqueo()).movimientos);
@@ -134,6 +158,9 @@ export async function registrarCambioUsuario(datos: {
     conteo: datos.conteo,
     ventasContado: datos.ventasContado,
     ventasEmpleado: datos.ventasEmpleadoAnterior,
+    ventasTotales: datos.ventasTotales,
+    cantidadVentas: datos.cantidadVentas,
+    ventasPorMedio: datos.ventasPorMedio,
     dejaEnCaja: total,
     aperturaForzada: aperturaAnterior,
     motivo: "cambio-usuario",
