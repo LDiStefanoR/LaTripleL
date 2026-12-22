@@ -36,22 +36,37 @@ async function asegurarTabla(c: Client) {
   tablaLista = true;
 }
 
+const INTENTOS_LECTURA = 3;
+
+/**
+ * Devuelve null solo si el documento no existe. Si Turso falla después de los reintentos,
+ * tira error: seguir con una copia vieja haría que la próxima escritura pise datos reales.
+ */
 export async function leerDatoTurso(nombre: string) {
   if (!tursoActivo()) return null;
-  try {
-    const c = clienteTurso();
-    await asegurarTabla(c);
-    const res = await c.execute({
-      sql: "SELECT cuerpo FROM documentos WHERE nombre = ?",
-      args: [nombre],
-    });
-    const raw = res.rows[0]?.cuerpo;
-    if (typeof raw !== "string" || !raw) return null;
-    return SENSIBLES.has(nombre) ? desencriptarTexto(raw) : raw;
-  } catch (error) {
-    console.error("[turso] lectura", nombre, error);
-    return null;
+  let ultimoError: unknown = null;
+  for (let intento = 1; intento <= INTENTOS_LECTURA; intento++) {
+    try {
+      const c = clienteTurso();
+      await asegurarTabla(c);
+      const res = await c.execute({
+        sql: "SELECT cuerpo FROM documentos WHERE nombre = ?",
+        args: [nombre],
+      });
+      const raw = res.rows[0]?.cuerpo;
+      if (typeof raw !== "string" || !raw) return null;
+      return SENSIBLES.has(nombre) ? desencriptarTexto(raw) : raw;
+    } catch (error) {
+      ultimoError = error;
+      console.error(`[turso] lectura ${nombre} (intento ${intento}/${INTENTOS_LECTURA})`, error);
+      if (intento < INTENTOS_LECTURA) {
+        await new Promise((resolve) => setTimeout(resolve, 300 * intento));
+      }
+    }
   }
+  throw new Error(`No se pudo leer ${nombre} desde Turso. Probá de nuevo en unos segundos.`, {
+    cause: ultimoError,
+  });
 }
 
 export async function guardarDatoTurso(nombre: string, json: string) {
