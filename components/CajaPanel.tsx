@@ -262,7 +262,27 @@ export function CajaPanel({
   const ajeno = esLocalAjeno(franquiciaId);
   const alcanceCaja = ajeno ? franquiciaId : "central";
   const listadoPedidos = useMemo(() => pedidosFranquicia.map(filaListadoPedido), [pedidosFranquicia]);
-  const pedidosNuevos = esCentral ? pedidosFranquicia.filter((p) => p.estado === "armado").length : 0;
+  const pedidosNuevos = esCentral
+    ? pedidosFranquicia.filter((p) => p.estado === "armado" || p.estado === "cotizado").length
+    : 0;
+  const [modoOperador, setModoOperador] = useState(false);
+  const enOperador = rol === "operador" || (esCentral && modoOperador);
+  function cambiarModoOperador(activo: boolean) {
+    setModoOperador(activo);
+    try {
+      sessionStorage.setItem("caja-modo-operador", activo ? "1" : "0");
+    } catch {
+      /* sin almacenamiento */
+    }
+    setVista("inicio");
+  }
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem("caja-modo-operador") === "1") setModoOperador(true);
+    } catch {
+      /* sin almacenamiento */
+    }
+  }, []);
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(`caja-borrador:${alcanceCaja}:${cajaUsuarioId}`);
@@ -877,7 +897,7 @@ export function CajaPanel({
           Pedido web {pedidoWebNumero || ""} cargado. Los precios quedan los del pedido. Al cobrarlo pasa a enviando y, 30 minutos después, a entregado.
         </p>
       )}
-      <header className={`${caja.header} shrink-0 ${rol === "operador" ? "!bg-[#090d1f]" : ""}`}>
+      <header className={`${caja.header} shrink-0 ${enOperador ? "!bg-[#090d1f]" : ""}`}>
         <a
           href={SITE_CATALOG_URL}
           target="_blank"
@@ -886,8 +906,8 @@ export function CajaPanel({
         >
           {BRAND_NAME}
         </a>
-        <p className={`text-xs font-bold uppercase tracking-[0.18em] ${rol === "operador" ? "text-cyan-300" : "text-white/60"}`}>
-          {rol === "operador" ? "Operador" : "Caja"} · beta {APP_VERSION}
+        <p className={`text-xs font-bold uppercase tracking-[0.18em] ${enOperador ? "text-cyan-300" : "text-white/60"}`}>
+          {enOperador ? "Operador" : "Caja"} · beta {APP_VERSION}
         </p>
         <p className={caja.reloj}>{reloj || " "}</p>
         <p className={`${caja.meta} capitalize`}>{fecha}</p>
@@ -943,6 +963,15 @@ export function CajaPanel({
           </button>
         )}
         <div className="ml-auto flex gap-2">
+          {esCentral && rol !== "operador" && (
+            <button
+              type="button"
+              onClick={() => cambiarModoOperador(!modoOperador)}
+              className={modoOperador ? caja.botonHeader : "rounded-xl bg-cyan-400 px-3 py-2 text-sm font-black text-slate-950 transition hover:bg-cyan-300"}
+            >
+              {modoOperador ? "Ir a caja del local" : "Operador central"}
+            </button>
+          )}
           <button type="button" onClick={irMenu} className={caja.botonHeader}>
             Menú
           </button>
@@ -961,7 +990,7 @@ export function CajaPanel({
         <div className="min-h-0 flex-1 overflow-auto">
         <MenuCaja
           esAdmin={esAdmin}
-          rol={rol}
+          rol={enOperador ? "operador" : rol}
           permisos={permisos}
           onVenta={() => abrirVenta(false)}
           onListados={() => setVista("listados")}
@@ -978,10 +1007,10 @@ export function CajaPanel({
               : undefined
           }
           onPedidos={esFranquiciada(rol) ? undefined : () => setVista("pedidos")}
-          onProveedores={rol === "operador" ? () => setVista("proveedores") : undefined}
-          onCompras={rol === "operador" ? () => setVista("compras") : undefined}
+          onProveedores={enOperador ? () => setVista("proveedores") : undefined}
+          onCompras={enOperador ? () => setVista("compras") : undefined}
           onMargenes={esCentral ? () => setVista("margenes") : undefined}
-          onPrecios={rol === "operador" ? () => setVista("precios") : undefined}
+          onPrecios={enOperador ? () => setVista("precios") : undefined}
           onPedidosFranquicia={esCentral ? () => setVista("pedidosFranquicia") : undefined}
           onEmpleados={
             esFranquiciada(rol) || permisos.includes("empleados") ? () => setVista("empleados") : undefined
@@ -1552,7 +1581,7 @@ export function CajaPanel({
 
       {vista === "listados" && (
         <CajaListados
-          perfil={rol === "operador" ? "operador" : esCentral ? "local" : "franquicia"}
+          perfil={enOperador ? "operador" : esCentral ? "local" : "franquicia"}
           costosOperador={esCentral ? costosOperador : undefined}
           productos={productos}
           ventas={historial}
@@ -1760,7 +1789,7 @@ export function CajaPanel({
           regularizaciones={regularizaciones}
           entradas={entradas}
           personas={personas}
-          esAdmin={rol === "operador"}
+          esAdmin={esCentral}
           esSuper={false}
           franquiciaId=""
           etiqueta={etiqueta}

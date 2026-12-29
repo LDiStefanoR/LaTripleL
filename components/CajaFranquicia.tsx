@@ -16,10 +16,13 @@ import { digitosMonto, formatoPesos, nombreVitrina, textoMonto } from "@/lib/for
 import {
   enviadoLineaFranquicia,
   etiquetaEstadoPedidoFranquicia,
+  numeroComprobanteFranquicia,
+  pedidoProcesado,
   recibidoLineaFranquicia,
   totalPedidoFranquicia,
   type PedidoFranquicia,
 } from "@/lib/pedidos-franquicia-modelo";
+import { ComprobanteEntrega } from "@/components/ComprobanteEntrega";
 
 type ProductoPedido = {
   id: string;
@@ -209,8 +212,8 @@ export function PedidoFranquiciaPanel({
       <p className={caja.kicker}>📦 Pedidos de mercadería</p>
       <h2 className="font-display text-3xl font-bold">Pedido al proveedor</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
-        Productos con stock actual y mínimo, agrupados por categoría. Elegí cuánto pedir, mirá el subtotal y enviá el
-        comprobante al operador central. No cambia stock ni precios del local.
+        Productos con stock actual y mínimo, agrupados por categoría. Elegí cuánto pedir y envialo al operador central.
+        Cuando lo procese, la mercadería se suma sola a tu stock y queda el comprobante de entrega.
       </p>
       {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
 
@@ -393,6 +396,16 @@ export function PedidoFranquiciaPanel({
                         })
                         .join(" · ")}
                 </p>
+                {pedidoProcesado(p) && (
+                  <a
+                    href={`/caja/comprobante-entrega/${p.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 inline-block text-xs font-bold text-movipack underline"
+                  >
+                    🧾 Comprobante {numeroComprobanteFranquicia(p)}
+                  </a>
+                )}
               </li>
             ))}
           </ul>
@@ -610,8 +623,9 @@ export function EntradaRecepcionFranquicia({
               Pedido {pedido.numero} · {etiquetaEstadoPedidoFranquicia(pedido.estado)}
             </h2>
             <p className="mt-2 max-w-3xl text-sm text-neutral-600">
-              Chequeá producto por producto lo pedido vs lo recibido, el costo del operador y el precio de venta. La
-              ganancia se calcula al instante. Sin comprobantes nuevos.
+              {cerrado
+                ? "Esta mercadería ya se sumó a tu stock. Si querés ajustar el precio de venta, hacelo desde Productos."
+                : "Revisá el pedido y sus costos."}
             </p>
           </div>
           <button type="button" className={caja.boton} onClick={() => setPedidoId("")}>
@@ -621,8 +635,13 @@ export function EntradaRecepcionFranquicia({
         {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
         {pedido.estado === "armado" && (
           <p className={`${caja.nota} mt-3`}>
-            El operador central todavía no envió este pedido. Cuando lo haga, vas a poder confirmar la entrada.
+            El operador central todavía no procesó este pedido. Cuando lo haga, el stock se suma solo.
           </p>
+        )}
+        {cerrado && (
+          <div className="mt-4">
+            <ComprobanteEntrega pedido={pedido} />
+          </div>
         )}
         <ul className="mt-4 max-h-[36rem] space-y-2 overflow-auto">
           {pedido.lineas.map((l) => {
@@ -735,19 +754,21 @@ export function EntradaRecepcionFranquicia({
             );
           })}
         </ul>
+        {(pedido.estado === "cotizado" || pedido.estado === "parcial") && (
         <div className="mt-4 flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={pending || cerrado || pedido.estado === "armado"}
+            disabled={pending}
             className={`${caja.primarioAlto} px-4`}
             onClick={confirmar}
           >
-            {pending ? "Guardando…" : cerrado ? "Ya recibido" : "Confirmar entrada al stock"}
+            {pending ? "Guardando…" : "Confirmar entrada al stock"}
           </button>
           <button type="button" className={caja.boton} onClick={() => setPedidoId("")}>
             Cancelar
           </button>
         </div>
+        )}
       </section>
     );
   }
@@ -757,8 +778,8 @@ export function EntradaRecepcionFranquicia({
       <p className={caja.kicker}>Mercadería</p>
       <h2 className="font-display text-3xl font-bold">Entrada de stock</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
-        Solo tus pedidos al operador central. Abrí uno para chequear cantidades, costo, ganancia y precio de venta. No hay
-        comprobante nuevo ni entrada sin pedido.
+        Cuando el operador central procesa tu pedido, las unidades entran solas a tu stock y acá queda el comprobante de
+        entrega.
       </p>
       {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
       <ul className="mt-4 space-y-2">
@@ -774,9 +795,9 @@ export function EntradaRecepcionFranquicia({
             0,
           );
           const badge =
-            estado === "Recibido"
+            estado === "Entregado"
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : estado === "En camino"
+              : estado === "Falta entregar"
                 ? "border-sky-200 bg-sky-50 text-sky-900"
               : estado === "Parcial"
                 ? "border-amber-200 bg-amber-50 text-amber-900"
@@ -792,6 +813,7 @@ export function EntradaRecepcionFranquicia({
                   <span className="block font-display text-xl font-bold">Pedido {p.numero}</span>
                   <span className="mt-0.5 block text-xs font-semibold text-neutral-500">
                     {fechaPedidoFranquicia(p.creadoEn)} · {unidades} u. · {p.lineas.length} artículos
+                    {pedidoProcesado(p) ? ` · ${numeroComprobanteFranquicia(p)} · ${formatoPesos(totalPedidoFranquicia(p))}` : ""}
                   </span>
                 </span>
                 <span className={`rounded-full border px-3 py-1 text-xs font-black uppercase tracking-wide ${badge}`}>

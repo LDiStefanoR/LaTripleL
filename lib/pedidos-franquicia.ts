@@ -3,7 +3,8 @@ import { escribirJsonData, leerJsonData } from "@/lib/data-fs";
 import { ID_FRANQUICIA_CASA } from "@/lib/franquicias";
 import { leerAjustes } from "@/lib/ajustes";
 import { guardarProductos, leerProductos } from "@/lib/productos";
-import { guardarStockFranquicia, stockFranquicia } from "@/lib/stock-franquicia";
+import { precioLista } from "@/lib/precios";
+import { aplicarStockFranquicia, guardarStockFranquicia, leerStockFranquicias, stockFranquicia } from "@/lib/stock-franquicia";
 import { guardarCostosOperador, leerCostosOperador } from "@/lib/costos-operador";
 import {
   enviadoLineaFranquicia,
@@ -73,20 +74,34 @@ export type LineaDespacho = {
   recargo: number | null;
 };
 
-/** El operador guarda el borrador o despacha el pedido al local. */
-export async function despacharPedidoFranquicia(datos: {
+type DatosDespacho = {
   id: string;
   lineas: LineaDespacho[];
   despachar: boolean;
-}) {
+  operador?: string;
+};
+
+let colaDespacho: Promise<unknown> = Promise.resolve();
+
+/** El operador guarda el borrador o procesa el pedido: suma stock al local y emite el comprobante. */
+export function despacharPedidoFranquicia(datos: DatosDespacho) {
+  const tarea = colaDespacho.then(
+    () => procesarDespacho(datos),
+    () => procesarDespacho(datos),
+  );
+  colaDespacho = tarea.catch(() => undefined);
+  return tarea;
+}
+
+async function procesarDespacho(datos: DatosDespacho) {
   const pedidos = await leerPedidosFranquicia();
   const pedido = pedidos.find((p) => p.id === datos.id);
   if (!pedido) return { error: "No encontramos ese pedido." as const };
   if (pedido.estado !== "armado" && pedido.estado !== "cotizado") {
-    return { error: "El local ya empezó a recibir ese pedido." as const };
+    return { error: "Ese pedido ya fue procesado." as const };
   }
   if (!datos.despachar && pedido.estado === "cotizado") {
-    return { error: "Ese pedido ya fue enviado. Volvé a enviarlo para actualizarlo." as const };
+    return { error: "Ese pedido está listo para procesar." as const };
   }
   const productos = await leerProductos();
   const costos = await leerCostosOperador();
@@ -112,6 +127,9 @@ export async function despacharPedidoFranquicia(datos: {
     const precio = Math.max(0, Math.round(Number(dato?.precio) || 0));
     if (datos.despachar && enviado > 0 && precio < 1) {
       return { error: `Falta el precio de ${linea.nombre}.` as const };
+    }
+    if (datos.despachar && enviado > 0 && !productos.some((p) => p.id === linea.productoId)) {
+      return { error: `${linea.nombre} ya no está en el catálogo.` as const };
     }
     linea.enviado = enviado;
     if (precio > 0) linea.precioFranquicia = precio;
@@ -143,8 +161,42 @@ export async function despacharPedidoFranquicia(datos: {
     return { error: "Marcá al menos un producto para enviar." as const };
   }
   if (datos.despachar) {
-    pedido.estado = "cotizado";
-    pedido.enviadoEn = new Date().toISOString();
+    const [ajustes, stocks] = await Promise.all([leerAjustes(), leerStockFranquicias()]);
+    const esCasa = !pedido.franquiciaId || pedido.franquiciaId === ID_FRANQUICIA_CASA;
+    const local = stocks[pedido.franquiciaId] ?? {};
+    const movimientos: { productoId: string; cantidad: number }[] = [];
+    for (const linea of pedido.lineas) {
+      const enviado = linea.enviado ?? 0;
+      const anteriorRecibido = typeof linea.recibido === "number" ? linea.recibido : 0;
+      linea.recibido = enviado;
+      const delta = enviado - anteriorRecibido;
+      const producto = productos.find((p) => p.id === linea.productoId);
+      if (enviado < 1 || !producto) continue;
+      const antes = esCasa
+        ? typeof producto.stock === "number" ? producto.stock : 0
+        : local[producto.id] ?? 0;
+      linea.stockAnterior = antes;
+      linea.stockNuevo = antes + Math.max(0, delta);
+      if (delta > 0) {
+        if (esCasa) producto.stock = linea.stockNuevo;
+        else movimientos.push({ productoId: producto.id, cantidad: -delta });
+      }
+      producto.costo = linea.precioFranquicia as number;
+      const venta = precioLista(producto, ajustes);
+      producto.margen = Math.round(((venta - producto.costo) / producto.costo) * 1000) / 10;
+    }
+    const ahora = new Date().toISOString();
+    pedido.estado = "recibido";
+    pedido.enviadoEn = ahora;
+    pedido.recibidoEn = ahora;
+    pedido.comprobante = pedido.numero;
+    if (datos.operador) pedido.despachadoPor = datos.operador;
+    // Se registra primero el pedido para que un reintento no vuelva a sumar el stock.
+    await escribirJsonData("pedidos-franquicia.json", pedidos);
+    await guardarProductos(productos);
+    if (movimientos.length > 0) await aplicarStockFranquicia(pedido.franquiciaId, movimientos, true);
+    await guardarCostosOperador(costos);
+    return { ok: true as const, numero: pedido.numero, estado: pedido.estado, unidades };
   }
   await guardarCostosOperador(costos);
   await escribirJsonData("pedidos-franquicia.json", pedidos);

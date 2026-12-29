@@ -113,7 +113,7 @@ async function sesionCaja(permiso?: Parameters<typeof exigirPermisoCaja>[0]) {
 
 const SOLO_CENTRAL = "Esto lo maneja el operador central.";
 const SIN_AUMENTO =
-  "Solo podés descontar stock. Para sumar mercadería hacé un pedido al operador y recibilo en Entrada de stock.";
+  "Solo podés descontar stock. La mercadería se suma cuando el operador procesa tu pedido.";
 
 async function sesionCentral(permiso: Parameters<typeof exigirPermisoCaja>[0]) {
   const sesion = await exigirPermisoCaja(permiso);

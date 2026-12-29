@@ -48,7 +48,7 @@ export function MenuStock({
       <h2 className={caja.titulo}>Stock</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
         {soloPedidosMercaderia
-          ? "Pedí mercadería al proveedor, recibí lo que te envían, descontá faltantes y consultá el inventario."
+          ? "Pedí mercadería al proveedor, mirá las entregas, descontá faltantes y consultá el inventario."
           : "Pedidos, entradas, regularizaciones e inventario del depósito."}
       </p>
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -87,7 +87,7 @@ export function MenuStock({
           <TarjetaAccion
             icono={<IconoEntrada />}
             titulo="Entrada de stock"
-            detalle="Controlá lo pedido vs lo que te entrega el operador"
+            detalle="Comprobantes de lo que te entregó el operador"
             onClick={onEntrada}
           />
         )}

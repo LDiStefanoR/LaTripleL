@@ -1143,7 +1143,7 @@ function Regularizar({
       <h2 className="font-display text-2xl font-bold">Regularizar stock</h2>
       <p className="mt-1 text-sm text-neutral-600">
         {soloBajas
-          ? "Acá solo podés descontar stock. Para sumar mercadería, recibí un pedido en Entrada de stock."
+          ? "Acá solo podés descontar stock. La mercadería se suma cuando el operador procesa tu pedido."
           : "Aumentá o descontá cantidades. Cada cambio genera una incidencia con fecha, usuaria, producto y motivo."}
         {baja ? " El descuento exige un motivo claro." : ""}
       </p>

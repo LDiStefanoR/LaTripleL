@@ -4,12 +4,14 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { despacharPedidoOperador, guardarCostosOperadorCaja } from "@/app/acciones/franquicia";
 import type { ProductoCaja } from "@/components/CajaPanel";
+import { ComprobanteEntrega } from "@/components/ComprobanteEntrega";
 import { precioConRecargo, recargoDe, type CostosOperador } from "@/lib/costos-operador-modelo";
 import type { Proveedor } from "@/lib/deposito";
 import { digitosMonto, formatoPesos, nombreVitrina, textoMonto } from "@/lib/format";
 import {
   enviadoLineaFranquicia,
   etiquetaEstadoPedidoFranquicia,
+  pedidoProcesado,
   type LineaPedidoFranquicia,
   type PedidoFranquicia,
 } from "@/lib/pedidos-franquicia-modelo";
@@ -358,6 +360,17 @@ function MesaDespacho({
             </p>
           )}
 
+          {pedido.estado === "cotizado" && (
+            <p className="mt-3 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-sm font-bold text-amber-200">
+              Este pedido todavía no sumó stock ni emitió comprobante. Revisalo y tocá Procesar pedido.
+            </p>
+          )}
+          {pedidoProcesado(pedido) && (
+            <div className="mt-3">
+              <ComprobanteEntrega pedido={pedido} />
+            </div>
+          )}
+
           {editable && (
             <div className={`${est.panel} mt-3 flex flex-wrap items-end gap-2 p-3`}>
               <label className="text-xs font-bold text-slate-300">
@@ -606,8 +619,11 @@ function MesaDespacho({
           {editable ? (
             <div className="grid gap-2 pt-3">
               <button type="button" disabled={pending || activas.length === 0} className={`${est.primario} min-h-14 text-base`} onClick={() => guardar(true)}>
-                {pending ? "Guardando…" : pedido.estado === "cotizado" ? "Actualizar envío" : "Enviar pedido al local"}
+                {pending ? "Guardando…" : "Procesar pedido"}
               </button>
+              <p className="text-center text-xs text-slate-400">
+                Suma las unidades al stock del local y emite el comprobante de entrega.
+              </p>
               {pedido.estado === "armado" && (
                 <button type="button" disabled={pending} className={est.boton} onClick={() => guardar(false)}>
                   Guardar borrador
@@ -615,7 +631,14 @@ function MesaDespacho({
               )}
             </div>
           ) : (
-            <p className="pt-3 text-center font-bold text-slate-400">El local ya recibió este pedido.</p>
+            <div className="grid gap-2 pt-3">
+              <p className="text-center font-bold text-emerald-300">✓ Pedido procesado</p>
+              {pedidoProcesado(pedido) && (
+                <a href={`/caja/comprobante-entrega/${pedido.id}`} target="_blank" rel="noreferrer" className={`${est.primario} text-center`}>
+                  🧾 Ver comprobante
+                </a>
+              )}
+            </div>
           )}
         </div>
       </aside>

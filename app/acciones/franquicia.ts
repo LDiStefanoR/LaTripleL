@@ -16,7 +16,7 @@ import {
   leerPedidosFranquicia,
   recepcionarPedidoFranquicia,
 } from "@/lib/pedidos-franquicia";
-import { pedidoParaLocal } from "@/lib/pedidos-franquicia-modelo";
+import { numeroComprobanteFranquicia, pedidoParaLocal } from "@/lib/pedidos-franquicia-modelo";
 import { permisosCajaDe, type PermisoCaja } from "@/lib/permisos-caja";
 import { esFranquiciada, esUsuarioLocal, puedeAdministrarFranquicias } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
@@ -80,7 +80,8 @@ function opcional(valor: unknown) {
 }
 
 export async function despacharPedidoOperador(form: FormData): Promise<EstadoFranquicia> {
-  if (!(await exigirOperador())) return { error: "Solo el operador central procesa estos pedidos." };
+  const operador = await exigirOperador();
+  if (!operador) return { error: "Solo el operador central procesa estos pedidos." };
   let crudo: Record<string, unknown>[] = [];
   try {
     crudo = JSON.parse(String(form.get("lineas") ?? "[]"));
@@ -92,6 +93,7 @@ export async function despacharPedidoOperador(form: FormData): Promise<EstadoFra
   const resultado = await despacharPedidoFranquicia({
     id: String(form.get("id") ?? ""),
     despachar,
+    operador: operador.nombre,
     lineas: crudo.map((l) => ({
       productoId: String(l.productoId ?? ""),
       enviado: Number(l.enviado) || 0,
@@ -104,7 +106,7 @@ export async function despacharPedidoOperador(form: FormData): Promise<EstadoFra
   revalidatePath("/caja");
   return {
     ok: despachar
-      ? `Pedido ${resultado.numero} enviado al local con ${resultado.unidades} unidades.`
+      ? `Pedido ${resultado.numero} procesado. Se sumaron ${resultado.unidades} unidades al stock del local y se emitió el comprobante ${numeroComprobanteFranquicia({ numero: resultado.numero })}.`
       : `Borrador del pedido ${resultado.numero} guardado.`,
   };
 }
