@@ -82,6 +82,7 @@ const CON_FECHAS = new Set<TipoListado>([
   "salidas-caja",
   "pedidos-operador",
   "ventas-franquicia",
+  "reventa-productos",
   "comprobantes-arca",
   "tickets-sin-cae",
   "notas-credito",
@@ -90,65 +91,51 @@ const CON_FECHAS = new Set<TipoListado>([
 function gruposPara(perfil: "local" | "franquicia" | "operador") {
   if (perfil === "franquicia") {
     return [
+      GRUPOS_BASE[1],
+      GRUPOS_BASE[0],
       {
-        titulo: "Ventas del local",
+        titulo: "Compras y gastos",
         tipos: [
-          { id: "caja-dia" as const, texto: "Caja del día" },
-          { id: "ventas" as const, texto: "Ventas" },
-          { id: "cobros-deuda" as const, texto: "Cobros de deudas" },
-          { id: "deudas-nuevas" as const, texto: "Deudas nuevas" },
-          { id: "ventas-empleado" as const, texto: "Por empleado" },
-        ],
-      },
-      {
-        titulo: "Stock y pedidos",
-        tipos: [
-          { id: "stock-actual" as const, texto: "Inventario" },
-          { id: "sin-stock" as const, texto: "Sin stock" },
+          { id: "valor-stock" as const, texto: "Costo de mercadería" },
           { id: "pedidos-operador" as const, texto: "Pedidos al operador" },
           { id: "salidas-caja" as const, texto: "Extracciones / gastos" },
         ],
       },
-      {
-        titulo: "Clientes",
-        tipos: [
-          { id: "mejores-clientes" as const, texto: "Mejores clientes" },
-          { id: "mas-deudas" as const, texto: "Más deudas" },
-          { id: "morosidad" as const, texto: "Alta morosidad" },
-        ],
-      },
+      GRUPOS_BASE[3],
+      GRUPOS_BASE[4],
     ];
   }
+  const reventa = {
+    titulo: "Mi reventa",
+    tipos: [
+      { id: "ventas-franquicia" as const, texto: "Ganancia por pedido" },
+      { id: "reventa-productos" as const, texto: "Ganancia por producto" },
+      { id: "margenes-operador" as const, texto: "Mis costos y márgenes" },
+      { id: "pedidos-operador" as const, texto: "Pedidos recibidos" },
+    ],
+  };
   if (perfil === "operador") {
     return [
+      reventa,
+      {
+        titulo: "Proveedores",
+        tipos: [{ id: "compras-proveedor" as const, texto: "Compras a proveedores" }],
+      },
       {
         titulo: "Rendimiento del local",
         tipos: [
           { id: "caja-dia" as const, texto: "Caja del día (local)" },
           { id: "ventas" as const, texto: "Ventas del local" },
           { id: "ventas-empleado" as const, texto: "Por empleado del local" },
-        ],
-      },
-      {
-        titulo: "Reventa a franquicias",
-        tipos: [
-          { id: "ventas-franquicia" as const, texto: "Lo vendido a franquicias" },
-          { id: "pedidos-operador" as const, texto: "Pedidos recibidos" },
-          { id: "ganancia" as const, texto: "Ganancia de reventa" },
-        ],
-      },
-      {
-        titulo: "Proveedores y márgenes",
-        tipos: [
-          { id: "compras-proveedor" as const, texto: "Recepciones" },
-          { id: "costo-ventas" as const, texto: "Costo de productos" },
-          { id: "valor-stock" as const, texto: "Costo de mercadería" },
+          { id: "costo-ventas" as const, texto: "Costo del local" },
+          { id: "ganancia" as const, texto: "Ganancia del local" },
+          { id: "valor-stock" as const, texto: "Mercadería del local" },
         ],
       },
       ...GRUPOS_BASE.filter((g) => g.titulo === "Productos" || g.titulo === "Clientes"),
     ];
   }
-  return GRUPOS_BASE;
+  return [reventa, ...GRUPOS_BASE];
 }
 
 export function CajaListados({
@@ -161,6 +148,7 @@ export function CajaListados({
   entradas,
   etiqueta,
   pedidosFranquicia = [],
+  costosOperador,
   perfil = "local",
   pending,
   onAnular,
@@ -175,6 +163,7 @@ export function CajaListados({
   entradas: MovimientoStock[];
   etiqueta: Record<string, string>;
   pedidosFranquicia?: import("@/lib/listados").PedidoFranquiciaListado[];
+  costosOperador?: import("@/lib/costos-operador-modelo").CostosOperador;
   perfil?: "local" | "franquicia" | "operador";
   pending: boolean;
   onAnular: (id: string) => void;
@@ -193,8 +182,9 @@ export function CajaListados({
     return ultima ? diaArgentina(new Date(ultima.creadoEn)) : hoy;
   }, [ventas, hoy]);
   const [tipo, setTipo] = useState<TipoListado>(tipoInicial);
-  const [desde, setDesde] = useState(diaConMovimientos);
-  const [hasta, setHasta] = useState(diaConMovimientos);
+  const operador = perfil === "operador";
+  const [desde, setDesde] = useState(operador ? `${hoy.slice(0, 8)}01` : diaConMovimientos);
+  const [hasta, setHasta] = useState(operador ? hoy : diaConMovimientos);
   const [q, setQ] = useState("");
   const [columna, setColumna] = useState<Record<string, string>>({});
   const [estadistica, setEstadistica] = useState(false);
@@ -208,10 +198,10 @@ export function CajaListados({
     () =>
       armarListado(
         tipo,
-        { productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, pedidosFranquicia },
+        { productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, pedidosFranquicia, costosOperador },
         filtro,
       ),
-    [tipo, productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, pedidosFranquicia, filtro.desde, filtro.hasta, filtro.q],
+    [tipo, productos, ventas, deudas, etiqueta, comprobantes, retiros, pagos, pedidosFranquicia, costosOperador, filtro.desde, filtro.hasta, filtro.q],
   );
   const ventasVisibles = useMemo(() => {
     if (tipo !== "ventas") return [];
@@ -233,11 +223,11 @@ export function CajaListados({
   if (filtro.q) params.set("q", filtro.q);
 
   return (
-    <section className="px-4 py-6">
+    <section className={operador ? "tema-operador px-4 py-6" : "px-4 py-6"}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className={caja.kicker}>Informes</p>
-          <h2 className={caja.titulo}>Listados</h2>
+          <p className={caja.kicker}>{operador ? "Operador central" : "Informes"}</p>
+          <h2 className={caja.titulo}>{operador ? "Listados del operador" : "Listados"}</h2>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -385,11 +375,21 @@ export function CajaListados({
           Extracciones del día o del mes: proveedores, uber, sueldos, impuestos, luz, alquiler y otros. Filtrá por fechas para ver el historial.
         </p>
       )}
-      {(tipo === "pedidos-operador" || tipo === "ventas-franquicia") && (
+      {tipo === "pedidos-operador" && (
         <p className="mt-1 max-w-3xl text-sm text-neutral-600">
           {perfil === "franquicia"
-            ? "Pedidos que mandaste al operador central y el importe con los precios que él te asignó."
-            : "Pedidos de las franquicias y lo que les cobraste / asignaste al entregar."}
+            ? "Pedidos que mandaste al operador central y el importe de lo que te envió."
+            : "Todos los pedidos que llegaron del local y lo que le cobraste por lo enviado."}
+        </p>
+      )}
+      {(tipo === "ventas-franquicia" || tipo === "reventa-productos") && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Pedidos que enviaste al local: lo que te costó la mercadería, lo que le cobraste y tu ganancia.
+        </p>
+      )}
+      {tipo === "margenes-operador" && (
+        <p className="mt-1 max-w-3xl text-sm text-neutral-600">
+          Tu costo de compra actual, el recargo configurado y el precio que le corresponde al local.
         </p>
       )}
       {(tipo === "comprobantes-arca" || tipo === "tickets-sin-cae" || tipo === "notas-credito") && (

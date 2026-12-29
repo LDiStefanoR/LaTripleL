@@ -4,7 +4,6 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   actualizarFranquiciaCaja,
-  cotizarFranquicia,
   crearFranquiciaCaja,
   guardarRecepcionFranquiciaCaja,
   pedirMercaderiaFranquicia,
@@ -15,11 +14,12 @@ import { caja } from "@/components/caja-estilo";
 import type { ProductoCaja } from "@/components/CajaPanel";
 import { digitosMonto, formatoPesos, nombreVitrina, textoMonto } from "@/lib/format";
 import {
+  enviadoLineaFranquicia,
   etiquetaEstadoPedidoFranquicia,
   recibidoLineaFranquicia,
+  totalPedidoFranquicia,
   type PedidoFranquicia,
 } from "@/lib/pedidos-franquicia-modelo";
-import type { Proveedor } from "@/lib/deposito";
 
 type ProductoPedido = {
   id: string;
@@ -205,9 +205,9 @@ export function PedidoFranquiciaPanel({
   }
 
   return (
-    <section className="mx-auto max-w-5xl px-4 py-6">
+    <section className="mx-auto max-w-7xl px-4 py-6">
       <p className={caja.kicker}>📦 Pedidos de mercadería</p>
-      <h2 className="font-display text-3xl font-bold">Ticket al operador</h2>
+      <h2 className="font-display text-3xl font-bold">Pedido al proveedor</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
         Productos con stock actual y mínimo, agrupados por categoría. Elegí cuánto pedir, mirá el subtotal y enviá el
         comprobante al operador central. No cambia stock ni precios del local.
@@ -255,7 +255,7 @@ export function PedidoFranquiciaPanel({
         ))}
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(16rem,0.9fr)]">
+      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <ul className="max-h-[32rem] overflow-auto rounded-2xl border border-neutral-200 bg-white">
           {/* Fila fina: código | nombre | foto | stock | mínimo | costo | pedir */}
           {lista.length === 0 && (
@@ -263,7 +263,7 @@ export function PedidoFranquiciaPanel({
               No hay productos con ese filtro.
             </li>
           )}
-          <li className="sticky top-0 z-[1] min-w-[46rem] grid grid-cols-[5.5rem_minmax(8rem,1.4fr)_1.75rem_3.25rem_3.25rem_5rem_3.75rem] items-center gap-1.5 border-b border-neutral-200 bg-neutral-100 px-2 py-1.5 text-[10px] font-black uppercase tracking-wide text-neutral-600">
+          <li className="sticky top-0 z-[1] min-w-[40rem] grid grid-cols-[5.5rem_minmax(8rem,1.4fr)_1.75rem_3.25rem_3.25rem_5rem_3.75rem] items-center gap-1.5 border-b border-neutral-200 bg-neutral-100 px-2 py-1.5 text-[10px] font-black uppercase tracking-wide text-neutral-600">
             <span>Código</span>
             <span>Artículo</span>
             <span className="text-center">Foto</span>
@@ -280,7 +280,7 @@ export function PedidoFranquiciaPanel({
             const seccionAnt = i > 0 ? lista[i - 1].seccion : "";
             const mostrarGrupo = !grupo && p.seccion !== seccionAnt;
             return (
-              <li key={p.id} className="min-w-[46rem] border-b border-neutral-100 last:border-0">
+              <li key={p.id} className="min-w-[40rem] border-b border-neutral-100 last:border-0">
                 {mostrarGrupo && (
                   <p className="sticky top-7 z-[1] border-b border-movipack/15 bg-movipack/10 px-2 py-1 text-[10px] font-black uppercase tracking-wide text-movipack">
                     {etiqueta[p.seccion] ?? p.seccion}
@@ -379,21 +379,19 @@ export function PedidoFranquiciaPanel({
                 <p className="font-bold">
                   Pedido {p.numero} ·{" "}
                   {etiquetaEstadoPedidoFranquicia(p.estado)}
-                  {p.estado === "armado"
-                    ? " · en el operador"
-                    : p.estado === "cotizado"
-                      ? " · con precio"
-                      : ""}
+                  {p.estado === "armado" ? " · esperando al operador" : ` · ${formatoPesos(totalPedidoFranquicia(p))}`}
                 </p>
                 <p className="text-neutral-600">
-                  {p.lineas
-                    .map(
-                      (l) =>
-                        `${l.cantidad} ${l.nombre}${
-                          l.precioFranquicia != null ? ` · ${formatoPesos(l.precioFranquicia)}` : ""
-                        }`,
-                    )
-                    .join(" · ")}
+                  {p.estado === "armado"
+                    ? p.lineas.map((l) => `${l.cantidad} ${l.nombre}`).join(" · ")
+                    : p.lineas
+                        .map((l) => {
+                          const enviado = enviadoLineaFranquicia(l, p.estado);
+                          return enviado > 0
+                            ? `${enviado} ${l.nombre} · ${formatoPesos(l.precioFranquicia ?? 0)}`
+                            : `${l.nombre} (no enviado)`;
+                        })
+                        .join(" · ")}
                 </p>
               </li>
             ))}
@@ -404,155 +402,21 @@ export function PedidoFranquiciaPanel({
   );
 }
 
-export function PedidosOperador({
-  pedidos,
-  productos,
-  proveedores,
-  onVolver,
-}: {
-  pedidos: PedidoFranquicia[];
-  productos: ProductoPedido[];
-  proveedores: Proveedor[];
-  onVolver: () => void;
-}) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [aviso, setAviso] = useState("");
-  const [precios, setPrecios] = useState<Record<string, string>>({});
-
-  function proveedorDe(productoId: string) {
-    const producto = productos.find((p) => p.id === productoId);
-    return proveedores.find((p) => p.id === producto?.proveedorId)?.nombre || "Sin proveedor cargado";
-  }
-
-  function guardar(pedido: PedidoFranquicia, entregar: boolean) {
-    const data = new FormData();
-    data.set("id", pedido.id);
-    if (entregar) data.set("entregar", "1");
-    data.set(
-      "precios",
-      JSON.stringify(
-        pedido.lineas.map((l) => ({
-          productoId: l.productoId,
-          precio: Number(precios[`${pedido.id}:${l.productoId}`] ?? l.precioFranquicia ?? 0) || 0,
-        })),
-      ),
-    );
-    setAviso("");
-    start(async () => {
-      const r = await cotizarFranquicia(data);
-      setAviso(r?.ok || r?.error || "");
-      if (r?.ok) router.refresh();
-    });
-  }
-
-  return (
-    <section className="mx-auto max-w-5xl px-4 py-6">
-      <p className={caja.kicker}>Operador central</p>
-      <h2 className="font-display text-3xl font-bold">Pedidos de franquicias</h2>
-      <p className="mt-2 max-w-2xl text-sm text-neutral-600">
-        Llegan sin proveedor. Acá ves el proveedor real, comprás y cargás el precio de reventa a la franquicia (tu ganancia queda en Listados).
-      </p>
-      {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
-      <ul className="mt-4 space-y-4">
-        {pedidos.length === 0 && <li className="text-sm">Todavía no llegó ningún pedido.</li>}
-        {pedidos.map((pedido) => {
-          const total = pedido.lineas.reduce(
-            (s, l) =>
-              s +
-              l.cantidad *
-                (Number(precios[`${pedido.id}:${l.productoId}`] ?? l.precioFranquicia ?? 0) || 0),
-            0,
-          );
-          return (
-            <li key={pedido.id} className="rounded-2xl border border-neutral-200 bg-white p-4">
-              <p className="font-black">
-                Pedido {pedido.numero} · {pedido.franquiciadoNombre} · {pedido.estado}
-              </p>
-              <p className="mt-1 text-sm font-semibold text-neutral-600">
-                Total a facturar a la franquicia: {formatoPesos(total)}
-              </p>
-              <ul className="mt-3 space-y-2">
-                {pedido.lineas.map((l) => (
-                  <li key={l.productoId} className="grid gap-2 sm:grid-cols-[1fr_8rem] sm:items-center">
-                    <span className="text-sm">
-                      <span className="font-bold">
-                        {l.cantidad} × {nombreVitrina(l.nombre)}
-                      </span>
-                      <span className="block text-xs text-neutral-500">
-                        {l.grupo} · {l.codigo} · Proveedor: {proveedorDe(l.productoId)}
-                      </span>
-                    </span>
-                    <label className="text-xs font-bold">
-                      Precio a la franquicia
-                      <input
-                        inputMode="numeric"
-                        defaultValue={l.precioFranquicia ? String(l.precioFranquicia) : ""}
-                        onChange={(e) =>
-                          setPrecios((prev) => ({
-                            ...prev,
-                            [`${pedido.id}:${l.productoId}`]: e.target.value.replace(/\D/g, ""),
-                          }))
-                        }
-                        className={`${caja.campo} mt-1`}
-                      />
-                    </label>
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" disabled={pending} className={caja.boton} onClick={() => guardar(pedido, false)}>
-                  Guardar precios
-                </button>
-                <button type="button" disabled={pending} className={caja.primario} onClick={() => guardar(pedido, true)}>
-                  Entregar y sumar stock
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <button type="button" className={`${caja.boton} mt-6`} onClick={onVolver}>
-        Volver
-      </button>
-    </section>
-  );
-}
 export function AdminFranquicias({
   pedidos,
   locales = [],
   onVolver,
+  onPedidos,
 }: {
   pedidos: PedidoFranquicia[];
   locales?: FranquiciaLocal[];
   onVolver: () => void;
+  onPedidos?: () => void;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [aviso, setAviso] = useState("");
   const [editando, setEditando] = useState<string | null>(null);
-  const [precios, setPrecios] = useState<Record<string, string>>({});
-
-  function guardar(pedido: PedidoFranquicia, entregar: boolean) {
-    const data = new FormData();
-    data.set("id", pedido.id);
-    if (entregar) data.set("entregar", "1");
-    data.set(
-      "precios",
-      JSON.stringify(
-        pedido.lineas.map((l) => ({
-          productoId: l.productoId,
-          precio: Number(precios[`${pedido.id}:${l.productoId}`] ?? l.precioFranquicia ?? 0) || 0,
-        })),
-      ),
-    );
-    setAviso("");
-    start(async () => {
-      const r = await cotizarFranquicia(data);
-      setAviso(r?.ok || r?.error || "");
-      if (r?.ok) router.refresh();
-    });
-  }
 
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
@@ -651,60 +515,12 @@ export function AdminFranquicias({
           </li>
         ))}
       </ul>
-      <h3 className="mt-8 font-display text-2xl font-bold">Pedidos que llegaron</h3>
-      <p className="mt-2 text-sm text-neutral-600">
-        Ponés el precio de costo a la franquicia. Ella confirma en Entrada de stock cuánto recibió y el precio de venta.
-      </p>
       {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
-      <ul className="mt-4 space-y-4">
-        {pedidos.length === 0 && <li className="text-sm">Todavía no hay pedidos de franquicia.</li>}
-        {pedidos.map((pedido) => (
-          <li key={pedido.id} className="rounded-2xl border border-neutral-200 bg-white p-4">
-            <p className="font-black">
-              Pedido {pedido.numero} · {pedido.franquiciadoNombre} · {pedido.estado}
-            </p>
-            <ul className="mt-3 space-y-2">
-              {pedido.lineas.map((l) => (
-                <li key={l.productoId} className="grid gap-2 sm:grid-cols-[1fr_8rem] sm:items-center">
-                  <span className="text-sm">
-                    <span className="font-bold">{l.cantidad} × {nombreVitrina(l.nombre)}</span>
-                    <span className="block text-xs text-neutral-500">{l.grupo} · {l.codigo}</span>
-                  </span>
-                  <label className="text-xs font-bold">
-                    Precio franquicia
-                    <input
-                      inputMode="numeric"
-                      defaultValue={l.precioFranquicia ? String(l.precioFranquicia) : ""}
-                      onChange={(e) =>
-                        setPrecios((prev) => ({
-                          ...prev,
-                          [`${pedido.id}:${l.productoId}`]: e.target.value.replace(/\D/g, ""),
-                        }))
-                      }
-                      className={`${caja.campo} mt-1`}
-                    />
-                  </label>
-                </li>
-              ))}
-            </ul>
-            {pedido.estado !== "recibido" && pedido.estado !== "entregado" && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" disabled={pending} className={caja.boton} onClick={() => guardar(pedido, false)}>
-                  Guardar precios
-                </button>
-                <button type="button" disabled={pending} className={caja.primario} onClick={() => guardar(pedido, true)}>
-                  Guardar y dejar listo
-                </button>
-              </div>
-            )}
-            {pedido.estado !== "armado" && (
-              <p className="mt-2 text-sm font-semibold">
-                Total franquicia {formatoPesos(pedido.lineas.reduce((s, l) => s + (l.precioFranquicia ?? 0) * l.cantidad, 0))}
-              </p>
-            )}
-          </li>
-        ))}
-      </ul>
+      {onPedidos && (
+        <button type="button" className={`${caja.primario} mt-8 mr-2`} onClick={onPedidos}>
+          Ver pedidos de los locales ({pedidos.length})
+        </button>
+      )}
       <button type="button" className={`${caja.boton} mt-6`} onClick={onVolver}>
         Volver
       </button>
@@ -751,7 +567,7 @@ export function EntradaRecepcionFranquicia({
     const nextPre: Record<string, string> = {};
     for (const l of p.lineas) {
       const ya = recibidoLineaFranquicia(l, p.estado);
-      nextRec[l.productoId] = String(ya > 0 ? ya : l.cantidad);
+      nextRec[l.productoId] = String(ya > 0 ? ya : enviadoLineaFranquicia(l, p.estado));
       const prod = productos.find((x) => x.id === l.productoId);
       nextPre[l.productoId] = String(prod?.precio ?? "");
     }
@@ -766,7 +582,7 @@ export function EntradaRecepcionFranquicia({
     data.set(
       "lineas",
       JSON.stringify(
-        pedido.lineas.map((l) => ({
+        pedido.lineas.filter((l) => enviadoLineaFranquicia(l, pedido.estado) > 0).map((l) => ({
           productoId: l.productoId,
           recibido: Number(recibidos[l.productoId] ?? 0) || 0,
           precioVenta: Number(digitosMonto(preciosVenta[l.productoId] ?? "0")) || 0,
@@ -805,12 +621,19 @@ export function EntradaRecepcionFranquicia({
         {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
         {pedido.estado === "armado" && (
           <p className={`${caja.nota} mt-3`}>
-            El operador central todavía no cargó el precio de costo. Cuando lo haga, vas a poder confirmar la entrada.
+            El operador central todavía no envió este pedido. Cuando lo haga, vas a poder confirmar la entrada.
           </p>
         )}
         <ul className="mt-4 max-h-[36rem] space-y-2 overflow-auto">
           {pedido.lineas.map((l) => {
-            const pedida = l.cantidad;
+            const pedida = pedido.estado === "armado" ? l.cantidad : enviadoLineaFranquicia(l, pedido.estado);
+            if (pedida < 1) {
+              return (
+                <li key={l.productoId} className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2 text-sm text-neutral-500">
+                  <span className="font-bold">{l.codigo} · {nombreVitrina(l.nombre)}</span> · Pediste {l.cantidad} y no se envió.
+                </li>
+              );
+            }
             const ya = recibidoLineaFranquicia(l, pedido.estado);
             const recibida = Number(recibidos[l.productoId] ?? ya) || 0;
             const costo = typeof l.precioFranquicia === "number" ? l.precioFranquicia : null;
@@ -837,7 +660,7 @@ export function EntradaRecepcionFranquicia({
                     <span className="text-neutral-500">{l.codigo}</span> · {nombreVitrina(l.nombre)}
                   </p>
                   <p className="text-xs font-bold text-neutral-600">
-                    Pedido {pedida}
+                    {pedido.estado === "armado" ? `Pedido ${pedida}` : `Enviado ${pedida} (pediste ${l.cantidad})`}
                     {ya > 0 ? ` · ya entraron ${ya}` : ""}
                     {dif !== 0 ? (
                       <span className={dif < 0 ? " text-amber-800" : " text-sky-800"}>
@@ -856,12 +679,13 @@ export function EntradaRecepcionFranquicia({
                       inputMode="numeric"
                       disabled={cerrado || pedido.estado === "armado"}
                       value={recibidos[l.productoId] ?? ""}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const valor = e.target.value.replace(/\D/g, "");
                         setRecibidos((prev) => ({
                           ...prev,
-                          [l.productoId]: e.target.value.replace(/\D/g, ""),
-                        }))
-                      }
+                          [l.productoId]: Number(valor) > pedida ? String(pedida) : valor,
+                        }));
+                      }}
                       className={`${caja.campo} mt-1 h-9 py-1 text-center font-bold`}
                     />
                   </label>
@@ -915,7 +739,7 @@ export function EntradaRecepcionFranquicia({
           <button
             type="button"
             disabled={pending || cerrado || pedido.estado === "armado"}
-            className={caja.primarioAlto}
+            className={`${caja.primarioAlto} px-4`}
             onClick={confirmar}
           >
             {pending ? "Guardando…" : cerrado ? "Ya recibido" : "Confirmar entrada al stock"}
@@ -945,10 +769,15 @@ export function EntradaRecepcionFranquicia({
         )}
         {pedidosLocal.map((p) => {
           const estado = etiquetaEstadoPedidoFranquicia(p.estado);
-          const unidades = p.lineas.reduce((s, l) => s + l.cantidad, 0);
+          const unidades = p.lineas.reduce(
+            (s, l) => s + (p.estado === "armado" ? l.cantidad : enviadoLineaFranquicia(l, p.estado)),
+            0,
+          );
           const badge =
             estado === "Recibido"
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : estado === "En camino"
+                ? "border-sky-200 bg-sky-50 text-sky-900"
               : estado === "Parcial"
                 ? "border-amber-200 bg-amber-50 text-amber-900"
                 : "border-neutral-200 bg-neutral-50 text-neutral-800";

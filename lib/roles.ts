@@ -1,5 +1,12 @@
 import type { RolUsuario } from "@/types/auth";
 
+/** Local de Garay 1005, que comparte el stock general. */
+export const ID_LOCAL_CASA = "garay-1005";
+
+export function esLocalAjeno(franquiciaId?: string | null) {
+  return Boolean(franquiciaId) && franquiciaId !== ID_LOCAL_CASA;
+}
+
 export function esFranquiciada(rol?: string | null) {
   return rol === "franquiciada" || rol === "franquiciado";
 }
@@ -21,6 +28,11 @@ export function esSuperAdmin(rol?: string | null) {
 /** Quién puede cargar y administrar franquiciadas (no sus empleados). */
 export function puedeAdministrarFranquicias(rol?: string | null) {
   return rol === "operador" || rol === "admin" || rol === "superadmin";
+}
+
+/** Personal del local: responsable o empleado de caja. */
+export function esUsuarioLocal(rol?: string | null) {
+  return rol === "caja" || esFranquiciada(rol);
 }
 
 export function puedeCobrar(rol?: string | null) {

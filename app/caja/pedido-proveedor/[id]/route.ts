@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { leerPedidosProveedor, recibidoDeLinea } from "@/lib/deposito";
 import { formatoPesos, nombreVitrina } from "@/lib/format";
 import { leerProductos } from "@/lib/productos";
-import { puedeCobrar } from "@/lib/roles";
+import { puedeAdministrarFranquicias } from "@/lib/roles";
 import { leerRubros } from "@/lib/rubros";
 import { getSesion } from "@/lib/sesion";
 import { armarTablaExcel } from "@/lib/tabla-excel";
@@ -29,7 +29,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   const sesion = await getSesion();
-  if (!sesion || !puedeCobrar(sesion.rol)) {
+  if (!sesion || !puedeAdministrarFranquicias(sesion.rol)) {
     return new Response("No autorizado", { status: 401 });
   }
   const { id } = await context.params;

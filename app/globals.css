@@ -173,3 +173,33 @@ body {
   position: relative;
   z-index: 1;
 }
+
+.tema-operador {
+  min-height: 100%;
+  background: linear-gradient(160deg, #0b1026 0%, #111a3d 55%, #0d2a3a 100%);
+  color: #e2e8f0;
+  --movipack: #22d3ee;
+  --movipack-dark: #06b6d4;
+  --movipack-deep: #1e293b;
+  --color-movipack: #22d3ee;
+  --color-movipack-dark: #06b6d4;
+  --color-movipack-deep: #1e293b;
+}
+.tema-operador .bg-white,
+.tema-operador .bg-background {
+  background-color: #151f45;
+  color: #e2e8f0;
+}
+.tema-operador .bg-movipack { color: #082f49; }
+.tema-operador .bg-neutral-100,
+.tema-operador .bg-neutral-50 { background-color: #1e2a55; color: #e2e8f0; }
+.tema-operador .text-neutral-900,
+.tema-operador .text-neutral-800,
+.tema-operador .text-foreground { color: #f1f5f9; }
+.tema-operador .text-neutral-700,
+.tema-operador .text-neutral-600,
+.tema-operador .text-neutral-500 { color: #a5b4cf; }
+.tema-operador .border-neutral-100,
+.tema-operador .border-neutral-200,
+.tema-operador .border-neutral-300 { border-color: #2c3a6b; }
+.tema-operador input[type="date"] { color-scheme: dark; }

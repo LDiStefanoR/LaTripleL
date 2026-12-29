@@ -18,7 +18,7 @@ import { formatoPesos } from "@/lib/format";
 import { ID_LINEA_ENVIO } from "@/lib/carrito";
 import { marcarPedidoEnviando } from "@/lib/pedidos";
 import { registrarRetiro } from "@/lib/retiros-caja";
-import { puedeCobrar } from "@/lib/roles";
+import { esFranquiciada, puedeAdministrarFranquicias, puedeCobrar } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
 import { nombreVisible } from "@/lib/venta-texto";
 import { descuentoFicha, listarUsuarios, normalizarEmail, reglasEmpleadoDe } from "@/lib/usuarios";
@@ -76,6 +76,11 @@ async function empleadoDeTurno(form: FormData) {
     empleado: nombreVisible({ nombre: elegido.nombre, apellido: elegido.perfil?.apellido }),
     empleadoEmail: elegido.email,
     empleadoId: elegido.id,
+    franquiciaId: puedeAdministrarFranquicias(elegido.rol)
+      ? ""
+      : esFranquiciada(elegido.rol)
+        ? elegido.franquiciaId || elegido.id
+        : elegido.franquiciaId || "",
     reglas: reglasEmpleadoDe(elegido.reglasEmpleado),
   };
 }
@@ -198,7 +203,7 @@ export async function cobrarVenta(form: FormData): Promise<EstadoCaja> {
     formaPago,
     lineas,
     omitirCae: String(form.get("omitirCae") ?? "") === "1",
-    franquiciaId: String(form.get("franquiciaId") ?? ""),
+    franquiciaId: turno.franquiciaId,
   });
   if ("error" in resultado) return { error: resultado.error };
   const ventaId = resultado.venta.id;
@@ -274,6 +279,7 @@ export async function generarDeudaVenta(form: FormData): Promise<EstadoCaja> {
     clienteId: fiado.id,
     formaPago: "deuda",
     lineas,
+    franquiciaId: turno.franquiciaId,
   });
   if ("error" in resultado) return { error: resultado.error };
   after(() =>
@@ -388,7 +394,7 @@ export async function devolverVenta(form: FormData): Promise<EstadoCaja> {
 
 export async function actualizarStockCaja(form: FormData): Promise<EstadoCaja> {
   const sesion = await exigirCaja();
-  if (!sesion) return { error: "No tenés permiso." };
+  if (!sesion || !puedeAdministrarFranquicias(sesion.rol)) return { error: "No tenés permiso." };
   const stock = Number(String(form.get("stock") ?? "").replace(/[^\d]/g, ""));
   const resultado = await guardarStockProducto(
     String(form.get("productoId") ?? ""),

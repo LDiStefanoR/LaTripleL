@@ -27,7 +27,11 @@ export function MenuStock({
   onPedidoCentral,
   /** Franquicia / empleado local: pedir, regularizar e inventario; sin compras a proveedor ni precios. */
   soloPedidosMercaderia = false,
+  onControlInventario,
+  controlEnCurso = false,
 }: {
+  onControlInventario?: () => void;
+  controlEnCurso?: boolean;
   onPedido: () => void;
   onEntrada: () => void;
   onRegularizar: () => void;
@@ -44,7 +48,7 @@ export function MenuStock({
       <h2 className={caja.titulo}>Stock</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
         {soloPedidosMercaderia
-          ? "Pedí mercadería al operador, regularizá tu stock (con incidencia) y consultá el inventario. Sin cambiar precios."
+          ? "Pedí mercadería al proveedor, recibí lo que te envían, descontá faltantes y consultá el inventario."
           : "Pedidos, entradas, regularizaciones e inventario del depósito."}
       </p>
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -90,7 +94,11 @@ export function MenuStock({
         <TarjetaAccion
           icono={<IconoRegularizar />}
           titulo="Regularizar stock"
-          detalle="Aumentar o descontar · genera incidencia con motivo"
+          detalle={
+            soloPedidosMercaderia
+              ? "Descontar roturas, vencidos o faltantes"
+              : "Aumentar o descontar · genera incidencia con motivo"
+          }
           onClick={onRegularizar}
         />
         <TarjetaAccion
@@ -99,6 +107,25 @@ export function MenuStock({
           detalle="Stock actual y mínimo por categorías"
           onClick={onInventario}
         />
+        {onControlInventario && (
+          <button
+            type="button"
+            onClick={onControlInventario}
+            className="flex min-h-28 w-full items-center gap-4 rounded-2xl border-2 border-cape/40 bg-red-50 px-4 py-3 text-left shadow-sm transition hover:border-cape"
+          >
+            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-cape/15 text-cape">
+              <IconoInventario />
+            </span>
+            <span className="min-w-0">
+              <span className="block font-display text-xl font-bold leading-tight text-cape">
+                {controlEnCurso ? "Continuar control de inventario" : "Control total de inventario"}
+              </span>
+              <span className="mt-1 block text-sm font-semibold text-neutral-700">
+                {controlEnCurso ? "Hay un conteo en curso" : "Pone todo en 0 para contar el local entero"}
+              </span>
+            </span>
+          </button>
+        )}
       </div>
       <button type="button" className={`${caja.boton} mt-8`} onClick={onSalir}>
         Salir
@@ -1282,7 +1309,7 @@ export function InventarioProductos({
                 <th className="px-2 py-2">Producto</th>
                 <th className="px-2 py-2 text-right">Stock</th>
                 <th className="px-2 py-2 text-right">Mínimo</th>
-                {!soloCantidad && <th className="px-2 py-2 text-right">Costo</th>}
+                <th className="px-2 py-2 text-right">Costo</th>
                 <th className="px-2 py-2 text-right">Precio</th>
               </tr>
             </thead>
@@ -1297,7 +1324,7 @@ export function InventarioProductos({
                   <td className="px-2 py-2">{nombreVitrina(p.nombre)}</td>
                   <td className="px-2 py-2 text-right">{p.stock == null ? "—" : p.stock}</td>
                   <td className="px-2 py-2 text-right">{p.stockMinimo == null ? "—" : p.stockMinimo}</td>
-                  {!soloCantidad && <td className="px-2 py-2 text-right">{p.costo == null ? "—" : formatoPesos(p.costo)}</td>}
+                  <td className="px-2 py-2 text-right">{p.costo == null ? "—" : formatoPesos(p.costo)}</td>
                   <td className="px-2 py-2 text-right font-bold">{formatoPesos(p.precio)}</td>
                 </tr>
               ))}
@@ -1357,10 +1384,17 @@ function EditorInventario({
       <p className="font-display text-xl font-bold">
         {producto.codigo} · {nombreVitrina(producto.nombre)}
       </p>
-      <label className="text-sm font-bold">
-        Stock
-        <input value={stock} onChange={(e) => setStock(e.target.value)} placeholder="Sin control" className={`${caja.campo} mt-1`} />
-      </label>
+      {soloCantidad ? (
+        <p className={caja.nota}>
+          Stock actual: {producto.stock ?? "—"}
+          {producto.costo != null ? ` · Costo ${formatoPesos(producto.costo)}` : ""}. Para descontar usá Regularizar stock.
+        </p>
+      ) : (
+        <label className="text-sm font-bold">
+          Stock
+          <input value={stock} onChange={(e) => setStock(e.target.value)} placeholder="Sin control" className={`${caja.campo} mt-1`} />
+        </label>
+      )}
       <label className="text-sm font-bold">
         Stock mínimo
         <input value={stockMinimo} onChange={(e) => setStockMinimo(e.target.value)} placeholder="Sin mínimo" className={`${caja.campo} mt-1`} />

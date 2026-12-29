@@ -10,7 +10,11 @@ import {
   registrarRetiroCaja,
   type EstadoCaja,
 } from "@/app/acciones/caja";
-import { guardarCostoMargenCaja, guardarMargenGananciaCaja, guardarPrecioPublicoCaja } from "@/app/acciones/deposito";
+import { guardarPrecioPublicoCaja } from "@/app/acciones/deposito";
+import { CostosOperadorPanel, DespachoOperador } from "@/components/CajaOperador";
+import { ProductosLocal } from "@/components/CajaProductosLocal";
+import type { ControlInventario } from "@/lib/control-inventario-modelo";
+import { COSTOS_OPERADOR_VACIO, type CostosOperador } from "@/lib/costos-operador-modelo";
 import { registrarIncidenciaCaja } from "@/app/acciones/turno";
 import { CajaArqueo, HistorialArqueoCaja, PanelIncidencias } from "@/components/CajaArqueo";
 import { desglosarVentasPorMedio, estadoCajaActual, type ArqueoCaja } from "@/lib/arqueo-caja-modelo";
@@ -54,7 +58,7 @@ import { CajaUltimasVentas } from "@/components/CajaUltimasVentas";
 import { AdminAlarma } from "@/components/AdminAlarma";
 import { AdminPedidosPanel } from "@/components/AdminPedidosPanel";
 import { caja } from "@/components/caja-estilo";
-import { esFranquiciada } from "@/lib/roles";
+import { esFranquiciada, esLocalAjeno, esUsuarioLocal, puedeAdministrarFranquicias } from "@/lib/roles";
 import {
   CANAL_CAJA_PEDIDO,
   CLAVE_CAJA_PEDIDO,
@@ -70,8 +74,8 @@ import type { PedidoProveedor, Proveedor, RegularizacionStock } from "@/lib/depo
 import type { NovedadAdmin, ResumenCliente, SolicitudCuenta } from "@/types/cuenta";
 import type { Producto } from "@/types/producto";
 import type { Rubro } from "@/types/rubro";
-import { AdminFranquicias, PedidoFranquiciaPanel, PedidosOperador } from "@/components/CajaFranquicia";
-import type { PedidoFranquicia } from "@/lib/pedidos-franquicia-modelo";
+import { AdminFranquicias, PedidoFranquiciaPanel } from "@/components/CajaFranquicia";
+import { filaListadoPedido, type PedidoFranquicia } from "@/lib/pedidos-franquicia-modelo";
 import { APP_VERSION } from "@/lib/app-version";
 import { BRAND_NAME, SITE_CATALOG_URL } from "@/lib/brand";
 
@@ -95,7 +99,7 @@ export type ProductoCaja = {
 };
 
 const POR_PAGINA = 12;
-type Vista = "inicio" | "empleado" | "venta" | "cierre" | "listados" | "stock" | "clientes" | "productos" | "mantenimiento" | "deudas" | "pedidos" | "reposicion" | "franquicias" | "incidencias" | "proveedores" | "compras" | "margenes" | "porcentaje" | "precios" | "pedidosFranquicia" | "empleados" | "extracciones" | "historialCaja";
+type Vista = "inicio" | "empleado" | "venta" | "cierre" | "listados" | "stock" | "clientes" | "productos" | "mantenimiento" | "deudas" | "pedidos" | "reposicion" | "franquicias" | "incidencias" | "proveedores" | "compras" | "margenes" | "precios" | "pedidosFranquicia" | "empleados" | "extracciones" | "historialCaja";
 type Linea = { id: string; cantidad: number; precio?: number };
 
 const GRILLA_TICKET = "grid grid-cols-[minmax(0,1fr)_6.5rem_5.5rem_5.5rem] items-center gap-1";
@@ -148,6 +152,8 @@ export function CajaPanel({
   permitirVentaSinStock = false,
   mostrarStockEnCaja = true,
   franquiciaId = "",
+  costosOperador = COSTOS_OPERADOR_VACIO,
+  controlInventario = null,
   incidencias = [],
   arqueo = { exigir: false, billetes: [100, 200, 500, 1000, 2000, 10000, 20000], movimientos: [] },
 }: {
@@ -198,6 +204,8 @@ export function CajaPanel({
   permitirVentaSinStock?: boolean;
   mostrarStockEnCaja?: boolean;
   franquiciaId?: string;
+  costosOperador?: CostosOperador;
+  controlInventario?: ControlInventario | null;
   incidencias?: IncidenciaCaja[];
   arqueo?: { exigir: boolean; billetes: number[]; movimientos: ArqueoCaja[] };
 }) {
@@ -250,7 +258,11 @@ export function CajaPanel({
   const [cobroRapido, setCobroRapido] = useState<DeudaCaja | null>(null);
   const panelDeudas = useRef<HTMLDivElement>(null);
   const [pending, start] = useTransition();
-  const alcanceCaja = franquiciaId || "central";
+  const esCentral = esAdmin || puedeAdministrarFranquicias(rol);
+  const ajeno = esLocalAjeno(franquiciaId);
+  const alcanceCaja = ajeno ? franquiciaId : "central";
+  const listadoPedidos = useMemo(() => pedidosFranquicia.map(filaListadoPedido), [pedidosFranquicia]);
+  const pedidosNuevos = esCentral ? pedidosFranquicia.filter((p) => p.estado === "armado").length : 0;
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(`caja-borrador:${alcanceCaja}:${cajaUsuarioId}`);
@@ -535,7 +547,6 @@ export function CajaPanel({
     data.set("clienteId", extra.clienteId ?? "");
     data.set("documento", extra.documento || clienteVenta?.documento || "");
     data.set("empleadoId", empleadoTurno?.id ?? cajaUsuarioId);
-    if (franquiciaId) data.set("franquiciaId", franquiciaId);
     if (extra.formaPago) data.set("formaPago", extra.formaPago);
     data.set(
       "lineas",
@@ -866,7 +877,7 @@ export function CajaPanel({
           Pedido web {pedidoWebNumero || ""} cargado. Los precios quedan los del pedido. Al cobrarlo pasa a enviando y, 30 minutos después, a entregado.
         </p>
       )}
-      <header className={`${caja.header} shrink-0`}>
+      <header className={`${caja.header} shrink-0 ${rol === "operador" ? "!bg-[#090d1f]" : ""}`}>
         <a
           href={SITE_CATALOG_URL}
           target="_blank"
@@ -875,7 +886,9 @@ export function CajaPanel({
         >
           {BRAND_NAME}
         </a>
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/60">Caja · beta {APP_VERSION}</p>
+        <p className={`text-xs font-bold uppercase tracking-[0.18em] ${rol === "operador" ? "text-cyan-300" : "text-white/60"}`}>
+          {rol === "operador" ? "Operador" : "Caja"} · beta {APP_VERSION}
+        </p>
         <p className={caja.reloj}>{reloj || " "}</p>
         <p className={`${caja.meta} capitalize`}>{fecha}</p>
         <p className={caja.meta}>
@@ -956,7 +969,8 @@ export function CajaPanel({
           onClientes={() => setVista("clientes")}
           onProductos={() => setVista("productos")}
           onMantenimiento={() => setVista("mantenimiento")}
-          onReposicion={esFranquiciada(rol) || franquiciaId ? () => setVista("reposicion") : undefined}
+          onReposicion={!esCentral && esUsuarioLocal(rol) ? () => setVista("reposicion") : undefined}
+          pedidosNuevos={pedidosNuevos}
           onFranquicias={esSuper || rol === "operador" ? () => setVista("franquicias") : undefined}
           onIncidencias={
             esAdmin || esFranquiciada(rol) || permisos.includes("incidencias")
@@ -966,10 +980,9 @@ export function CajaPanel({
           onPedidos={esFranquiciada(rol) ? undefined : () => setVista("pedidos")}
           onProveedores={rol === "operador" ? () => setVista("proveedores") : undefined}
           onCompras={rol === "operador" ? () => setVista("compras") : undefined}
-          onMargenes={rol === "operador" ? () => setVista("margenes") : undefined}
-          onPorcentaje={rol === "operador" ? () => setVista("porcentaje") : undefined}
+          onMargenes={esCentral ? () => setVista("margenes") : undefined}
           onPrecios={rol === "operador" ? () => setVista("precios") : undefined}
-          onPedidosFranquicia={rol === "operador" ? () => setVista("pedidosFranquicia") : undefined}
+          onPedidosFranquicia={esCentral ? () => setVista("pedidosFranquicia") : undefined}
           onEmpleados={
             esFranquiciada(rol) || permisos.includes("empleados") ? () => setVista("empleados") : undefined
           }
@@ -1473,7 +1486,20 @@ export function CajaPanel({
         />
       )}
 
-      {(vista === "cierre" || vista === "listados" || vista === "stock" || vista === "clientes" || vista === "productos" || vista === "mantenimiento" || vista === "deudas" || vista === "pedidos" || vista === "reposicion" || vista === "franquicias" || vista === "incidencias" || vista === "proveedores" || vista === "compras" || vista === "margenes" || vista === "porcentaje" || vista === "precios" || vista === "pedidosFranquicia" || vista === "empleados" || vista === "extracciones" || vista === "historialCaja") && (
+      {vista === "pedidosFranquicia" && esCentral && (
+        <div className="min-h-0 flex-1 overflow-auto bg-[#0b1026]">
+          <DespachoOperador
+            pedidos={pedidosFranquicia}
+            productos={productos}
+            proveedores={proveedores}
+            costos={costosOperador}
+            onVolver={() => setVista("inicio")}
+            onCostos={() => setVista("margenes")}
+          />
+        </div>
+      )}
+
+      {(vista === "cierre" || vista === "listados" || vista === "stock" || vista === "clientes" || vista === "productos" || vista === "mantenimiento" || vista === "deudas" || vista === "pedidos" || vista === "reposicion" || vista === "franquicias" || vista === "incidencias" || vista === "proveedores" || vista === "compras" || vista === "margenes" || vista === "precios" || vista === "empleados" || vista === "extracciones" || vista === "historialCaja") && (
         <div className="min-h-0 flex-1 overflow-auto">
       {vista === "historialCaja" && (
         <HistorialArqueoCaja
@@ -1526,7 +1552,8 @@ export function CajaPanel({
 
       {vista === "listados" && (
         <CajaListados
-          perfil={rol === "operador" ? "operador" : esFranquiciada(rol) || franquiciaId ? "franquicia" : "local"}
+          perfil={rol === "operador" ? "operador" : esCentral ? "local" : "franquicia"}
+          costosOperador={esCentral ? costosOperador : undefined}
           productos={productos}
           ventas={historial}
           deudas={deudas}
@@ -1545,14 +1572,7 @@ export function CajaPanel({
             rubro: r.rubro,
             monto: r.monto,
           }))}
-          pedidosFranquicia={pedidosFranquicia.map((p) => ({
-            creadoEn: p.creadoEn,
-            numero: p.numero,
-            franquicia: p.franquiciadoNombre || p.franquiciaId,
-            estado: p.estado === "armado" ? "En operador" : p.estado === "cotizado" ? "Con precio" : "Entregado",
-            articulos: p.lineas.reduce((s, l) => s + l.cantidad, 0),
-            total: p.lineas.reduce((s, l) => s + (l.precioFranquicia ?? 0) * l.cantidad, 0),
-          }))}
+          pedidosFranquicia={listadoPedidos}
           pagos={pagosListado}
           entradas={[
             ...comprobantes.flatMap((c) =>
@@ -1576,6 +1596,13 @@ export function CajaPanel({
                 productoId: e.productoId,
                 cantidad: e.cantidad,
               })),
+            ...pedidosFranquicia.flatMap((p) =>
+              p.recibidoEn
+                ? p.lineas
+                    .filter((l) => (l.recibido ?? 0) > 0)
+                    .map((l) => ({ creadoEn: p.recibidoEn as string, productoId: l.productoId, cantidad: l.recibido ?? 0 }))
+                : [],
+            ),
             ...regularizaciones.map((r) => ({
               creadoEn: r.creadoEn,
               productoId: r.productoId,
@@ -1601,7 +1628,11 @@ export function CajaPanel({
         <CajaDeposito
           modo="stock"
           productos={productos}
-          proveedores={esFranquiciada(rol) ? [] : proveedores}
+          proveedores={esCentral ? proveedores : []}
+          esCentral={esCentral}
+          pedidosFranquicia={pedidosFranquicia}
+          controlInventario={controlInventario}
+          puedeControl={esCentral || esFranquiciada(rol)}
           pedidos={pedidosProveedor}
           regularizaciones={regularizaciones}
           entradas={entradas}
@@ -1624,16 +1655,19 @@ export function CajaPanel({
           envio={envio}
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
-          onPedidoCentral={
-            esFranquiciada(rol) || Boolean(franquiciaId) ? () => setVista("reposicion") : undefined
-          }
+          onPedidoCentral={esCentral ? undefined : () => setVista("reposicion")}
           onSalir={() => setVista("inicio")}
         />
       )}
 
-      {(vista === "clientes" || vista === "productos") && (
+      {vista === "productos" && !esCentral && (
+        <ProductosLocal productos={productos} rubros={rubros} onVolver={() => setVista("inicio")} />
+      )}
+
+      {(vista === "clientes" || (vista === "productos" && esCentral)) && (
         <CajaDeposito
-          modo={vista}
+          modo={vista === "productos" ? "productos" : "clientes"}
+          esCentral={esCentral}
           productos={productos}
           proveedores={proveedores}
           pedidos={pedidosProveedor}
@@ -1657,7 +1691,7 @@ export function CajaPanel({
           envio={envio}
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
-          sinPrestamos={esFranquiciada(rol) || Boolean(franquiciaId)}
+          sinPrestamos={ajeno}
           puedeCobrarDeudas={puedeCobrarDeudasAhora}
           onSalir={() => setVista("inicio")}
         />
@@ -1714,8 +1748,9 @@ export function CajaPanel({
         </section>
       )}
 
-      {(vista === "proveedores" || vista === "compras") && (
+      {(vista === "proveedores" || vista === "compras") && esCentral && (
         <CajaDeposito
+          esCentral
           modo={vista === "compras" ? "stock" : "mantenimiento"}
           inicioMant={vista === "proveedores" ? "proveedores" : undefined}
           inicioStock={vista === "compras" ? "pedido" : undefined}
@@ -1746,9 +1781,14 @@ export function CajaPanel({
         />
       )}
 
-      {vista === "margenes" && <PantallaCostos productos={productos} onVolver={() => setVista("inicio")} />}
-      {vista === "porcentaje" && (
-        <PantallaPorcentaje margen={margenGanancia} onVolver={() => setVista("inicio")} />
+      {vista === "margenes" && esCentral && (
+        <CostosOperadorPanel
+          productos={productos}
+          proveedores={proveedores}
+          costos={costosOperador}
+          etiqueta={etiqueta}
+          onVolver={() => setVista("inicio")}
+        />
       )}
       {vista === "precios" && (
         <PantallaPrecios productos={productos} margen={margenGanancia} onVolver={() => setVista("inicio")} />
@@ -1757,6 +1797,7 @@ export function CajaPanel({
       {vista === "mantenimiento" && (
         <CajaDeposito
           modo="mantenimiento"
+          esCentral={esCentral}
           gestionaEmpleados={
             esFranquiciada(rol) || rol === "operador" || permisos.includes("empleados")
           }
@@ -1791,15 +1832,6 @@ export function CajaPanel({
           franquicias={franquicias}
           pedidosFranquicia={pedidosFranquicia}
           onSalir={() => setVista("inicio")}
-        />
-      )}
-
-      {vista === "pedidosFranquicia" && (
-        <PedidosOperador
-          pedidos={pedidosFranquicia}
-          productos={productos}
-          proveedores={proveedores}
-          onVolver={() => setVista("inicio")}
         />
       )}
 
@@ -1840,12 +1872,17 @@ export function CajaPanel({
           productos={productos}
           etiqueta={etiqueta}
           pedidos={pedidosFranquicia}
-          onVolver={() => setVista("inicio")}
+          onVolver={() => setVista(permisos.includes("stock") ? "stock" : "inicio")}
         />
       )}
 
       {vista === "franquicias" && (
-        <AdminFranquicias pedidos={pedidosFranquicia} locales={franquicias} onVolver={() => setVista("inicio")} />
+        <AdminFranquicias
+          pedidos={pedidosFranquicia}
+          locales={franquicias}
+          onVolver={() => setVista("inicio")}
+          onPedidos={() => setVista("pedidosFranquicia")}
+        />
       )}
 
       {vista === "incidencias" && (
@@ -2150,7 +2187,7 @@ function MenuCaja({
   onProveedores,
   onCompras,
   onMargenes,
-  onPorcentaje,
+  pedidosNuevos = 0,
   onPrecios,
   onPedidosFranquicia,
   onEmpleados,
@@ -2177,7 +2214,7 @@ function MenuCaja({
   onProveedores?: () => void;
   onCompras?: () => void;
   onMargenes?: () => void;
-  onPorcentaje?: () => void;
+  pedidosNuevos?: number;
   onPrecios?: () => void;
   onPedidosFranquicia?: () => void;
   onEmpleados?: () => void;
@@ -2200,36 +2237,51 @@ function MenuCaja({
       : "border-amber-300 bg-amber-50 text-amber-950";
   if (rol === "operador") {
     return (
-      <div className="fondo-operador w-full">
+      <div className="tema-operador w-full">
         <div className="mx-auto grid max-w-5xl items-start gap-6 px-4 py-8 lg:grid-cols-[280px_1fr]">
-          <div className="hero-operador flex min-h-[22rem] flex-col items-center justify-end overflow-hidden rounded-3xl px-5 pb-8 pt-10 text-center text-white shadow-xl">
+          <div className="flex min-h-[22rem] flex-col items-center justify-end overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-indigo-800 to-cyan-700 px-5 pb-8 pt-10 text-center text-white shadow-xl shadow-cyan-500/10">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/recursos/logo.jpg"
               alt={BRAND_NAME}
               className="mb-4 h-28 w-28 rounded-2xl object-cover shadow-lg ring-2 ring-white/70"
             />
-            <p className="text-xs font-bold uppercase tracking-[0.22em] text-confetti">Operador central</p>
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-cyan-200">Operador central</p>
             <p className="mt-2 font-display text-4xl font-bold italic leading-none drop-shadow-sm">{BRAND_NAME}</p>
             <p className="mt-3 text-sm text-white/85">España · Argentina · Garay 1005</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            {onProveedores && <TarjetaAccion icono={<IconoPedido />} titulo="Proveedores" detalle="Catálogo real de proveedores" onClick={onProveedores} />}
-            {onCompras && <TarjetaAccion icono={<IconoStock />} titulo="Compras" detalle="Pedidos de compra por proveedor" onClick={onCompras} />}
-            {onMargenes && <TarjetaAccion icono={<IconoProducto />} titulo="Márgenes" detalle="Costo y margen de cada artículo" onClick={onMargenes} />}
-            {onPorcentaje && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Porcentaje de ganancia" detalle="Se configura una sola vez" onClick={onPorcentaje} />}
-            {onPrecios && <TarjetaAccion icono={<IconoProducto />} titulo="Precios web" detalle="Precios de venta que ve la tienda" onClick={onPrecios} />}
+            {onPedidosFranquicia && (
+              <button
+                type="button"
+                onClick={onPedidosFranquicia}
+                className="flex min-h-[8.5rem] w-full items-center gap-5 rounded-3xl border-2 border-cyan-300 bg-gradient-to-br from-cyan-400 to-indigo-500 px-5 py-5 text-left text-slate-950 shadow-xl shadow-cyan-500/25 transition hover:brightness-110 sm:col-span-2"
+              >
+                <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-slate-950/15 text-4xl sm:h-20 sm:w-20 sm:text-5xl">🚚</span>
+                <span className="min-w-0">
+                  <span className="block font-display text-3xl font-bold leading-tight">Pedidos del local</span>
+                  <span className="mt-1 block text-sm font-bold sm:text-base">
+                    {pedidosNuevos > 0
+                      ? `${pedidosNuevos} pedido${pedidosNuevos === 1 ? "" : "s"} nuevo${pedidosNuevos === 1 ? "" : "s"} para despachar`
+                      : "Despachá lo que enviás y definí el precio al local"}
+                  </span>
+                </span>
+              </button>
+            )}
+            {onMargenes && <TarjetaAccion icono={<IconoProducto />} titulo="Costos y recargos" detalle="Mi costo de compra y mi margen" onClick={onMargenes} />}
             {onListados && (
               <TarjetaAccion
                 icono={<IconoListado />}
-                titulo="Listados"
-                detalle="Rendimiento del local, reventa a franquicias y ganancia"
+                titulo="Mis listados"
+                detalle="Costos, reventa y ganancia"
                 onClick={onListados}
               />
             )}
+            {onProveedores && <TarjetaAccion icono={<IconoPedido />} titulo="Proveedores" detalle="Catálogo real de proveedores" onClick={onProveedores} />}
+            {onCompras && <TarjetaAccion icono={<IconoStock />} titulo="Compras" detalle="Pedidos de compra por proveedor" onClick={onCompras} />}
+            {onPrecios && <TarjetaAccion icono={<IconoProducto />} titulo="Precios web" detalle="Precios de venta que ve la tienda" onClick={onPrecios} />}
             {onMantenimiento && <TarjetaAccion icono={<IconoMantenimiento />} titulo="Mantenimiento" detalle="Local, productos, web, ARCA y más" onClick={onMantenimiento} />}
             {onFranquicias && <TarjetaAccion icono={<IconoCliente />} titulo="Otros locales" detalle="Alta, datos y activar o pausar" onClick={onFranquicias} />}
-            {onPedidosFranquicia && <TarjetaAccion icono={<IconoPedido />} titulo="Pedidos de franquicias" detalle="Llegan sin proveedor. Vos comprás y ponés el costo" onClick={onPedidosFranquicia} />}
             {onHistorialCaja && (
               <TarjetaAccion
                 icono={<IconoListado />}
@@ -2275,6 +2327,14 @@ function MenuCaja({
                   onClick={onStock}
                 />
               )}
+              {puede("productos") && (
+                <TarjetaAccion
+                  icono={<IconoProducto />}
+                  titulo="Productos"
+                  detalle="Precios de venta e imágenes"
+                  onClick={onProductos}
+                />
+              )}
               {puede("listados") && (
                 <TarjetaAccion
                   icono={<IconoListado />}
@@ -2287,7 +2347,7 @@ function MenuCaja({
                 <TarjetaAccion
                   icono={<IconoMantenimiento />}
                   titulo="Mantenimiento"
-                  detalle="Clientes, productos y empleados del local"
+                  detalle="Empleados, clientes y datos del local"
                   onClick={onMantenimiento}
                 />
               )}
@@ -2362,20 +2422,42 @@ function MenuCaja({
                 onClick={onStock}
               />
             )}
-            {onReposicion && (
+            {onReposicion && !puede("stock") && puede("pedidos") && (
               <TarjetaAccion
                 icono={<IconoPedido />}
                 titulo="Pedir mercadería"
-                detalle="Ticket al operador: bajos de stock y total estimado"
+                detalle="Pedido al operador"
                 onClick={onReposicion}
               />
+            )}
+            {puede("clientes") && !puede("mantenimiento") && (
+              <TarjetaAccion icono={<IconoCliente />} titulo="Clientes" detalle="Fichas y cuentas" onClick={onClientes} />
+            )}
+            {puede("productos") && (
+              <TarjetaAccion
+                icono={<IconoProducto />}
+                titulo="Productos"
+                detalle="Precios de venta e imágenes"
+                onClick={onProductos}
+              />
+            )}
+            {onPedidosFranquicia && (
+              <TarjetaAccion
+                icono={<IconoPedido />}
+                titulo="Pedidos del local"
+                detalle={pedidosNuevos > 0 ? `${pedidosNuevos} para despachar` : "Despachar y poner precio"}
+                onClick={onPedidosFranquicia}
+              />
+            )}
+            {onMargenes && (
+              <TarjetaAccion icono={<IconoProducto />} titulo="Costos y recargos" detalle="Costo y margen del operador" onClick={onMargenes} />
             )}
             {onFranquicias && <TarjetaAccion icono={<IconoPedido />} titulo="Otros locales" detalle="Garay 1005 y las nuevas" onClick={onFranquicias} />}
             {puede("mantenimiento") && (
               <TarjetaAccion
                 icono={<IconoMantenimiento />}
                 titulo="Mantenimiento"
-                detalle="Clientes, productos y datos del local"
+                detalle={puedeAdministrarFranquicias(rol) || esAdmin ? "Clientes, productos y datos del local" : "Clientes y datos del local"}
                 onClick={onMantenimiento}
               />
             )}
@@ -2408,77 +2490,6 @@ function MenuCaja({
         </div>
       </div>
     </div>
-  );
-}
-
-function PantallaCostos({
-  productos,
-  onVolver,
-}: {
-  productos: ProductoCaja[];
-  onVolver: () => void;
-}) {
-  const [aviso, setAviso] = useState("");
-  const [pending, start] = useTransition();
-  const lista = productos.slice(0, 40);
-  return (
-    <section className="mx-auto max-w-5xl px-4 py-6">
-      <h2 className="font-display text-3xl font-bold">Márgenes</h2>
-      <p className="mt-2 text-sm text-neutral-600">El operador central carga el costo y el margen. La franquicia no cambia estos números.</p>
-      {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
-      <ul className="mt-4 space-y-2">
-        {lista.map((p) => (
-          <li key={p.id}>
-            <form
-              className="grid items-end gap-2 rounded-2xl border border-neutral-200 bg-white p-3 sm:grid-cols-[1fr_8rem_8rem_auto]"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const data = new FormData(e.currentTarget);
-                data.set("id", p.id);
-                start(async () => {
-                  const r = await guardarCostoMargenCaja(data);
-                  setAviso(r?.ok || r?.error || "");
-                });
-              }}
-            >
-              <span className="font-bold">{p.codigo} · {nombreVitrina(p.nombre)}</span>
-              <label className="text-xs font-bold">Costo<input name="costo" defaultValue={p.costo ?? ""} className={`${caja.campo} mt-1`} /></label>
-              <label className="text-xs font-bold">Margen %<input name="margen" defaultValue={p.margen ?? ""} className={`${caja.campo} mt-1`} /></label>
-              <button type="submit" disabled={pending} className={caja.boton}>Guardar</button>
-            </form>
-          </li>
-        ))}
-      </ul>
-      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>Volver</button>
-    </section>
-  );
-}
-
-function PantallaPorcentaje({ margen, onVolver }: { margen: number; onVolver: () => void }) {
-  const [aviso, setAviso] = useState("");
-  const [pending, start] = useTransition();
-  return (
-    <section className="mx-auto max-w-xl px-4 py-6">
-      <h2 className="font-display text-3xl font-bold">Porcentaje de ganancia</h2>
-      <p className="mt-2 text-sm text-neutral-600">Se configura una sola vez. La franquicia ve este porcentaje sobre el costo y después pone su precio de venta.</p>
-      <form
-        className="mt-4 grid gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          start(async () => {
-            const r = await guardarMargenGananciaCaja(new FormData(e.currentTarget));
-            setAviso(r?.ok || r?.error || "");
-          });
-        }}
-      >
-        <label className="text-sm font-bold">Porcentaje
-          <input name="margen" defaultValue={margen} className={`${caja.campo} mt-1`} />
-        </label>
-        <button type="submit" disabled={pending} className={caja.primario}>Guardar porcentaje</button>
-      </form>
-      {aviso && <p className="mt-3 text-sm font-bold">{aviso}</p>}
-      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>Volver</button>
-    </section>
   );
 }
 

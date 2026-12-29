@@ -45,15 +45,24 @@ export function reglasEmpleadoDe(raw: Partial<ReglasEmpleado> | null | undefined
   };
 }
 
+/** Responsable del local de Garay 1005. */
+const EMAIL_RESPONSABLE_CASA = "minitriplel@gmail.com";
+const ID_RESPONSABLE_CASA = "1db96340-f173-4c6e-b3ec-892b78a96c8e";
+
 function normalizarUsuario(
   raw: Partial<Usuario> & Pick<Usuario, "email" | "id">,
 ): Usuario {
+  const email = normalizarEmail(raw.email);
+  const responsableCasa =
+    (email === EMAIL_RESPONSABLE_CASA || raw.id === ID_RESPONSABLE_CASA) &&
+    (raw.rol === "caja" || raw.rol === "franquiciada" || raw.rol === "franquiciado");
   return {
     id: raw.id,
-    email: normalizarEmail(raw.email),
+    email,
     nombre: raw.nombre?.trim() || raw.email,
-    rol:
-      raw.rol === "admin"
+    rol: responsableCasa
+      ? "franquiciada"
+      : raw.rol === "admin"
         ? "admin"
         : raw.rol === "operador"
           ? "operador"
@@ -64,7 +73,7 @@ function normalizarUsuario(
           : raw.rol === "franquiciada" || raw.rol === "franquiciado"
             ? "franquiciada"
             : "cliente",
-    franquiciaId: raw.franquiciaId?.trim() || undefined,
+    franquiciaId: responsableCasa ? ID_FRANQUICIA_CASA : raw.franquiciaId?.trim() || undefined,
     reglasEmpleado: reglasEmpleadoDe(raw.reglasEmpleado),
     passwordHash: raw.passwordHash ?? "",
     estado: raw.estado ?? "activa",

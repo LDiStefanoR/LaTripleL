@@ -18,13 +18,20 @@ import {
 import { guardarAjustes, leerAjustes } from "@/lib/ajustes";
 import { guardarProductos, leerProductos } from "@/lib/productos";
 import { registrarIncidencia } from "@/lib/incidencias";
-import { guardarStockFranquicia, ponerStockFranquiciaEnCero, stockFranquicia } from "@/lib/stock-franquicia";
+import { guardarStockFranquicia } from "@/lib/stock-franquicia";
 import { guardarMedioPago, quitarMedioPago } from "@/lib/medios-pago";
 import { exigirPermisoCaja } from "@/lib/exigir-permiso";
 import { PLAZOS_CREDITO, type PlazoCredito } from "@/lib/credito-cuotas";
 import { diasPlazoValido } from "@/lib/plazo-cuenta";
 import { leerPermisosForm } from "@/lib/permisos-caja";
-import { esFranquiciada, puedeCobrar } from "@/lib/roles";
+import { esFranquiciada, puedeAdministrarFranquicias, puedeCobrar } from "@/lib/roles";
+import { conCostoDeCompra } from "@/lib/compra-operador";
+import { leerEnteroOpcional } from "@/lib/margen";
+import {
+  cerrarControlInventario,
+  contarControlInventario,
+  iniciarControlInventario,
+} from "@/lib/control-inventario";
 import { ID_FRANQUICIA_CASA } from "@/lib/franquicias";
 import { getSesion } from "@/lib/sesion";
 import {
@@ -102,6 +109,15 @@ async function sesionCaja(permiso?: Parameters<typeof exigirPermisoCaja>[0]) {
   if (permiso) return exigirPermisoCaja(permiso);
   const sesion = await getSesion();
   return sesion && puedeCobrar(sesion.rol) ? sesion : null;
+}
+
+const SOLO_CENTRAL = "Esto lo maneja el operador central.";
+const SIN_AUMENTO =
+  "Solo podés descontar stock. Para sumar mercadería hacé un pedido al operador y recibilo en Entrada de stock.";
+
+async function sesionCentral(permiso: Parameters<typeof exigirPermisoCaja>[0]) {
+  const sesion = await exigirPermisoCaja(permiso);
+  return sesion && puedeAdministrarFranquicias(sesion.rol) ? sesion : null;
 }
 
 function texto(form: FormData, clave: string) {
@@ -194,7 +210,7 @@ function politicaForm(form: FormData, credito: boolean, corriente: boolean): { e
 }
 
 export async function guardarProveedorCaja(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("mantenimiento"))) return { error: "No tenés permiso." };
+  if (!(await sesionCentral("mantenimiento"))) return { error: SOLO_CENTRAL };
   const resultado = await guardarProveedor({
     nombre: texto(form, "nombre"),
     telefono: texto(form, "telefono"),
@@ -206,7 +222,7 @@ export async function guardarProveedorCaja(form: FormData): Promise<EstadoDeposi
 }
 
 export async function quitarProveedorCaja(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("mantenimiento"))) return { error: "No tenés permiso." };
+  if (!(await sesionCentral("mantenimiento"))) return { error: SOLO_CENTRAL };
   const resultado = await quitarProveedor(texto(form, "id"));
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
@@ -214,7 +230,7 @@ export async function quitarProveedorCaja(form: FormData): Promise<EstadoDeposit
 }
 
 export async function generarPedidoProveedor(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("stock"))) return { error: "No tenés permiso." };
+  if (!(await sesionCentral("stock"))) return { error: SOLO_CENTRAL };
   let crudo: { productoId?: string; cantidad?: number }[] = [];
   try {
     crudo = JSON.parse(String(form.get("lineas") ?? "[]"));
@@ -237,7 +253,7 @@ export async function generarPedidoProveedor(form: FormData): Promise<EstadoDepo
 }
 
 export async function actualizarPedidoCaja(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("stock"))) return { error: "No tenés permiso." };
+  if (!(await sesionCentral("stock"))) return { error: SOLO_CENTRAL };
   let crudo: { productoId?: string; cantidad?: number }[] = [];
   try {
     crudo = JSON.parse(String(form.get("lineas") ?? "[]"));
@@ -259,7 +275,7 @@ export async function actualizarPedidoCaja(form: FormData): Promise<EstadoDeposi
 }
 
 export async function recibirPedidoCaja(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("stock"))) return { error: "No tenés permiso." };
+  if (!(await sesionCentral("stock"))) return { error: SOLO_CENTRAL };
   const resultado = await recibirPedidoProveedor(texto(form, "id"));
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
@@ -267,8 +283,8 @@ export async function recibirPedidoCaja(form: FormData): Promise<EstadoDeposito>
 }
 
 export async function recepcionarPedidoCaja(form: FormData): Promise<EstadoDeposito> {
-  const sesion = await sesionCaja("stock");
-  if (!sesion) return { error: "No tenés permiso." };
+  const sesion = await sesionCentral("stock");
+  if (!sesion) return { error: SOLO_CENTRAL };
   let crudo: { productoId?: string; cantidad?: number; recibido?: number; costo?: number; margen?: number; precio?: number }[] = [];
   try {
     crudo = JSON.parse(String(form.get("lineas") ?? "[]"));
@@ -276,7 +292,9 @@ export async function recepcionarPedidoCaja(form: FormData): Promise<EstadoDepos
     return { error: "La recepción no se pudo leer." };
   }
   if (!Array.isArray(crudo)) return { error: "La recepción no se pudo leer." };
-  const resultado = await registrarRecepcionPedido({
+  const resultado = await conCostoDeCompra(
+    crudo.filter((l) => Number(l.recibido) > 0).map((l) => ({ productoId: String(l.productoId ?? ""), costo: Number(l.costo) })),
+    () => registrarRecepcionPedido({
     id: texto(form, "id"),
     empleado: sesion.nombre,
     comprobante: texto(form, "comprobante"),
@@ -289,7 +307,7 @@ export async function recepcionarPedidoCaja(form: FormData): Promise<EstadoDepos
       margen: Number(l.margen),
       precioVisible: Number(l.precio),
     })),
-  });
+  }));
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
   const detalle =
@@ -302,7 +320,7 @@ export async function recepcionarPedidoCaja(form: FormData): Promise<EstadoDepos
 }
 
 export async function quitarPedidoCaja(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("stock"))) return { error: "No tenés permiso." };
+  if (!(await sesionCentral("stock"))) return { error: SOLO_CENTRAL };
   const resultado = await quitarPedidoProveedor(texto(form, "id"));
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
@@ -311,7 +329,7 @@ export async function quitarPedidoCaja(form: FormData): Promise<EstadoDeposito> 
 
 async function franquiciaOperativa() {
   const sesion = await getSesion();
-  if (!sesion || sesion.rol === "admin") return "";
+  if (!sesion || puedeAdministrarFranquicias(sesion.rol)) return "";
   const usuario = (await listarUsuarios()).find((u) => u.email === sesion.email);
   if (!usuario) return "";
   if (esFranquiciada(usuario.rol)) return usuario.franquiciaId || usuario.id;
@@ -333,6 +351,7 @@ export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposi
     const anterior = await stockFranquicia(franquiciaId, productoId);
     const baja = contado < anterior;
     const aumento = contado > anterior;
+    if (aumento) return { error: SIN_AUMENTO };
     if ((baja || aumento) && motivo.length < 3) {
       return {
         error: baja
@@ -362,6 +381,9 @@ export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposi
   const antesNum = typeof productoPrevio.stock === "number" ? productoPrevio.stock : null;
   const baja = antesNum != null && contado < antesNum;
   const aumento = antesNum == null || contado > (antesNum ?? 0);
+  if (!puedeAdministrarFranquicias(sesion.rol) && (antesNum == null || contado > antesNum)) {
+    return { error: SIN_AUMENTO };
+  }
   if ((baja || aumento) && motivo.length < 3) {
     return {
       error: baja
@@ -393,72 +415,78 @@ export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposi
   };
 }
 
-export async function ponerStockEnCeroCaja(form: FormData): Promise<EstadoDeposito> {
+async function sesionControlInventario() {
   const sesion = await getSesion();
-  const permitido =
-    sesion?.rol === "admin" ||
-    sesion?.rol === "operador" ||
-    sesion?.rol === "superadmin" ||
-    esFranquiciada(sesion?.rol);
-  if (!sesion || !permitido) {
-    return { error: "Solo la responsable del local o administración pueden poner todo el stock en 0." };
+  if (!sesion) return null;
+  return puedeAdministrarFranquicias(sesion.rol) || esFranquiciada(sesion.rol) ? sesion : null;
+}
+
+export async function iniciarControlInventarioCaja(form: FormData): Promise<EstadoDeposito> {
+  const sesion = await sesionControlInventario();
+  if (!sesion) return { error: "Solo la responsable del local puede hacer un control de inventario." };
+  if (texto(form, "confirmar").toUpperCase() !== "INVENTARIO") {
+    return { error: "Escribí INVENTARIO para confirmar." };
   }
-  if (texto(form, "confirmar").toUpperCase() !== "CERO") {
-    return { error: "Escribí CERO para confirmar." };
-  }
-  const productos = await leerProductos();
-  const franquiciaId = await franquiciaOperativa();
-  let unidades = 0;
-  if (franquiciaId && franquiciaId !== ID_FRANQUICIA_CASA) {
-    unidades = await ponerStockFranquiciaEnCero(franquiciaId, productos.map((p) => p.id));
-  } else {
-    for (const producto of productos) {
-      if (typeof producto.stock === "number" && producto.stock > 0) unidades += producto.stock;
-      producto.stock = 0;
-    }
-    await guardarProductos(productos);
-  }
-  const aviso = await incidenciaStockDetalle({
+  const resultado = await iniciarControlInventario(await franquiciaOperativa(), sesion.nombre);
+  if ("error" in resultado) return { error: resultado.error };
+  const { control, productos } = resultado;
+  await incidenciaStockDetalle({
     email: sesion.email,
     tipo: "regularizacion",
     productoCodigo: "TODOS",
-    productoNombre: `Todos los productos (${productos.length})`,
-    stockAnterior: unidades,
+    productoNombre: `Todos los productos (${productos})`,
+    stockAnterior: control.unidadesAnteriores,
     stockNuevo: 0,
-    motivo: "Stock puesto en 0 para empezar la carga desde cero",
+    motivo: "Inicio de control de inventario: todo el stock en 0",
     destacada: true,
   });
   revalidar();
-  return {
-    ok: `Pusimos en 0 el stock de ${productos.length} productos (había ${unidades} unidades). Ya podés cargar escaneando.${aviso}`,
-  };
+  return { ok: `Pusimos en 0 el stock de ${productos} productos. Empezá a cargar lo que hay en el local.` };
+}
+
+export async function contarControlInventarioCaja(form: FormData): Promise<EstadoDeposito> {
+  const sesion = await sesionControlInventario();
+  if (!sesion) return { error: "Solo la responsable del local puede hacer un control de inventario." };
+  const crudo = texto(form, "cantidad");
+  if (!/^\d+$/.test(crudo)) return { error: "Ingresá una cantidad válida." };
+  const resultado = await contarControlInventario(await franquiciaOperativa(), texto(form, "productoId"), Number(crudo));
+  if ("error" in resultado) return { error: resultado.error };
+  // Sin revalidar: el conteo se refleja al instante y la caja se refresca al salir.
+  return { ok: `${resultado.producto.codigo}: quedaron ${resultado.unidades} en stock.` };
+}
+
+export async function cerrarControlInventarioCaja(): Promise<EstadoDeposito> {
+  const sesion = await sesionControlInventario();
+  if (!sesion) return { error: "Solo la responsable del local puede hacer un control de inventario." };
+  const resultado = await cerrarControlInventario(await franquiciaOperativa());
+  if ("error" in resultado) return { error: resultado.error };
+  const { cierre } = resultado;
+  await incidenciaStockDetalle({
+    email: sesion.email,
+    tipo: "aumento_stock",
+    productoCodigo: "TODOS",
+    productoNombre: `${cierre.productosContados} productos contados`,
+    stockAnterior: cierre.unidadesAnteriores,
+    stockNuevo: cierre.unidadesContadas,
+    motivo: "Cierre del control de inventario",
+    destacada: true,
+  });
+  revalidar();
+  return { ok: `Control terminado: ${cierre.productosContados} productos y ${cierre.unidadesContadas} unidades.` };
 }
 
 export async function entrarStockCaja(form: FormData): Promise<EstadoDeposito> {
-  const sesion = await sesionCaja("stock");
-  if (!sesion) return { error: "No tenés permiso." };
-  if (esFranquiciada(sesion.rol)) {
-    return { error: "La entrada con costo la carga el operador central." };
-  }
-  const franquiciaId = await franquiciaOperativa();
-  if (franquiciaId) {
-    const productoId = texto(form, "productoId");
-    const cantidad = Math.round(Number(String(form.get("cantidad") ?? "").replace(",", ".")));
-    if (!Number.isFinite(cantidad) || cantidad < 1) return { error: "La cantidad tiene que ser al menos 1." };
-    const actual = await stockFranquicia(franquiciaId, productoId);
-    const stock = await guardarStockFranquicia(franquiciaId, productoId, actual + cantidad);
-    const aviso = await incidenciaStock(sesion.email, "aumento_stock", `Sumó ${cantidad} al stock de la franquicia. Quedó en ${stock}.`);
-    revalidar();
-    return { ok: `Sumamos ${cantidad} al stock de la franquicia. Ahora hay ${stock}.${aviso}` };
-  }
-  const resultado = await entrarStock({
+  const sesion = await sesionCentral("stock");
+  if (!sesion) return { error: SOLO_CENTRAL };
+  const entradaDatos = {
     productoId: texto(form, "productoId"),
     cantidad: Number(String(form.get("cantidad") ?? "").replace(",", ".")),
     costo: Number(String(form.get("costo") ?? "").replace(/[^\d]/g, "")),
     margen: Number(String(form.get("margen") ?? "").replace(",", ".")),
     precioVisible: Number(String(form.get("precio") ?? "").replace(/[^\d]/g, "")),
     empleado: sesion.nombre,
-  });
+  };
+  const resultado = await conCostoDeCompra([entradaDatos], () => entrarStock(entradaDatos));
   if ("error" in resultado) return { error: resultado.error };
   const { entrada } = resultado;
   const aviso = await incidenciaStock(
@@ -473,11 +501,8 @@ export async function entrarStockCaja(form: FormData): Promise<EstadoDeposito> {
 }
 
 export async function entrarComprobanteCaja(form: FormData): Promise<EstadoDeposito> {
-  const sesion = await sesionCaja("stock");
-  if (!sesion) return { error: "No tenés permiso." };
-  if (esFranquiciada(sesion.rol)) {
-    return { error: "Las compras a proveedores las carga el operador central." };
-  }
+  const sesion = await sesionCentral("stock");
+  if (!sesion) return { error: SOLO_CENTRAL };
   let crudo: { productoId?: string; cantidad?: number; costo?: number; margen?: number; precio?: number }[] = [];
   try {
     crudo = JSON.parse(String(form.get("lineas") ?? "[]"));
@@ -485,7 +510,9 @@ export async function entrarComprobanteCaja(form: FormData): Promise<EstadoDepos
     return { error: "El comprobante no se pudo leer." };
   }
   if (!Array.isArray(crudo)) return { error: "El comprobante no se pudo leer." };
-  const resultado = await registrarComprobanteDirecto({
+  const resultado = await conCostoDeCompra(
+    crudo.map((l) => ({ productoId: String(l.productoId ?? ""), costo: Number(String(l.costo ?? "").replace(/[^\d]/g, "")) })),
+    () => registrarComprobanteDirecto({
     numero: texto(form, "comprobante"),
     fecha: texto(form, "fecha"),
     proveedorId: texto(form, "proveedorId"),
@@ -497,7 +524,7 @@ export async function entrarComprobanteCaja(form: FormData): Promise<EstadoDepos
       margen: Number(String(l.margen ?? "").replace(",", ".")),
       precioVisible: Number(String(l.precio ?? "").replace(/[^\d]/g, "")),
     })),
-  });
+  }));
   if ("error" in resultado) return { error: resultado.error };
   revalidar();
   return {
@@ -506,31 +533,19 @@ export async function entrarComprobanteCaja(form: FormData): Promise<EstadoDepos
 }
 
 export async function actualizarInventarioCaja(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("stock"))) return { error: "No tenés permiso." };
-  const franquiciaId = await franquiciaOperativa();
-  if (franquiciaId && franquiciaId !== ID_FRANQUICIA_CASA) {
-    const productoId = texto(form, "productoId");
-    const stock = Math.round(Number(String(form.get("stock") ?? "").replace(/[^\d-]/g, "")));
-    if (!Number.isFinite(stock)) return { error: "Ingresá el stock." };
-    const guardado = await guardarStockFranquicia(franquiciaId, productoId, Math.max(0, stock));
-    const sesion = await getSesion();
-    const aviso = sesion
-      ? await incidenciaStock(sesion.email, "regularizacion", `Inventario de franquicia: stock ${guardado}.`)
-      : "";
-    revalidar();
-    return { ok: `Stock de la franquicia: ${guardado}. El costo y el proveedor los maneja el operador central.${aviso}` };
-  }
-  const sesionActual = await getSesion();
-  if (esFranquiciada(sesionActual?.rol)) {
+  const quien = await sesionCaja("stock");
+  if (!quien) return { error: "No tenés permiso." };
+  if (!puedeAdministrarFranquicias(quien.rol)) {
     const productos = await leerProductos();
     const producto = productos.find((p) => p.id === texto(form, "productoId"));
     if (!producto) return { error: "No encontramos ese producto." };
-    const stock = Math.round(Number(String(form.get("stock") ?? "").replace(/[^\d-]/g, "")));
-    if (!Number.isFinite(stock) || stock < 0) return { error: "Ingresá el stock." };
-    producto.stock = stock;
+    const minimo = leerEnteroOpcional(texto(form, "stockMinimo"), "El stock mínimo");
+    if ("error" in minimo) return { error: minimo.error };
+    if (minimo.valor === undefined) delete producto.stockMinimo;
+    else producto.stockMinimo = minimo.valor;
     await guardarProductos(productos);
     revalidar();
-    return { ok: `Stock de ${producto.codigo}: ${stock}. El costo y el proveedor los carga el operador central.` };
+    return { ok: `Actualizamos el stock mínimo de ${producto.codigo}.` };
   }
   const resultado = await actualizarInventario({
     productoId: texto(form, "productoId"),
@@ -878,7 +893,7 @@ export async function actualizarClienteCaja(form: FormData): Promise<EstadoDepos
 }
 
 export async function guardarOpcionesProductosCaja(form: FormData): Promise<EstadoDeposito> {
-  if (!(await sesionCaja("mantenimiento"))) return { error: "No podés cambiar las opciones de productos." };
+  if (!(await sesionCentral("mantenimiento"))) return { error: "No podés cambiar las opciones de productos." };
   const ajustes = await leerAjustes();
   await guardarAjustes({
     ...ajustes,
@@ -1139,41 +1154,6 @@ export async function guardarPermisosEmpleadoCaja(form: FormData): Promise<Estad
   return { ok: `Actualizamos a ${nombre || actual.nombre}: usuario, clave y permisos.` };
 }
 
-export async function guardarMargenGananciaCaja(form: FormData): Promise<EstadoDeposito> {
-  const sesion = await getSesion();
-  if (sesion?.rol !== "operador" && sesion?.rol !== "admin") {
-    return { error: "Solo el operador central configura el porcentaje de ganancia." };
-  }
-  const n = Number(String(form.get("margen") ?? "").replace(",", "."));
-  if (!Number.isFinite(n) || n < 0 || n > 500) {
-    return { error: "El porcentaje tiene que estar entre 0 y 500." };
-  }
-  const ajustes = await leerAjustes();
-  const margen = Math.round(n * 10) / 10;
-  await guardarAjustes({ ...ajustes, margenGanancia: margen });
-  revalidar();
-  return { ok: `Porcentaje de ganancia: ${margen}%.` };
-}
-
-export async function guardarCostoMargenCaja(form: FormData): Promise<EstadoDeposito> {
-  const sesion = await getSesion();
-  if (sesion?.rol !== "operador" && sesion?.rol !== "admin") {
-    return { error: "Solo el operador central modifica costos y márgenes." };
-  }
-  const productos = await leerProductos();
-  const producto = productos.find((p) => p.id === String(form.get("id") ?? ""));
-  if (!producto) return { error: "No encontramos ese producto." };
-  const costo = Math.round(Number(String(form.get("costo") ?? "").replace(/\D/g, "")));
-  const margen = Number(String(form.get("margen") ?? "").replace(",", "."));
-  if (!Number.isFinite(costo) || costo < 0) return { error: "El costo no es válido." };
-  if (!Number.isFinite(margen) || margen < 0 || margen > 500) return { error: "El margen no es válido." };
-  producto.costo = costo;
-  producto.margen = Math.round(margen * 10) / 10;
-  await guardarProductos(productos);
-  revalidar();
-  return { ok: `${producto.codigo}: costo y margen actualizados.` };
-}
-
 export async function guardarPrecioPublicoCaja(form: FormData): Promise<EstadoDeposito> {
   const sesion = await getSesion();
   if (!esFranquiciada(sesion?.rol) && sesion?.rol !== "admin" && sesion?.rol !== "operador") {
@@ -1184,8 +1164,13 @@ export async function guardarPrecioPublicoCaja(form: FormData): Promise<EstadoDe
   if (!producto) return { error: "No encontramos ese producto." };
   const precio = Math.round(Number(String(form.get("precio") ?? "").replace(/\D/g, "")));
   if (!Number.isFinite(precio) || precio < 1) return { error: "El precio de venta tiene que ser mayor a 0." };
-  producto.precio = precio;
-  producto.precioMayorista = Math.round(precio * 0.9);
+  const ajustes = await leerAjustes();
+  const factor = 1 + (ajustes.ajustePorSeccion[producto.seccion] ?? 0) / 100;
+  producto.precio = factor === 0 ? precio : Math.round(precio / factor);
+  producto.precioMayorista = Math.round(producto.precio * 0.9);
+  if (typeof producto.costo === "number" && producto.costo > 0) {
+    producto.margen = Math.round(((precio - producto.costo) / producto.costo) * 1000) / 10;
+  }
   await guardarProductos(productos);
   revalidar();
   return { ok: `${producto.codigo}: precio de venta ${precio}. Sale en la web.` };

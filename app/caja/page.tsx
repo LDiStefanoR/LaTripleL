@@ -22,6 +22,10 @@ import { leerArqueo } from "@/lib/arqueo-caja";
 import { leerIncidencias } from "@/lib/incidencias";
 import { ID_FRANQUICIA_CASA, leerFranquicias } from "@/lib/franquicias";
 import { leerPedidosFranquicia } from "@/lib/pedidos-franquicia";
+import { pedidoParaLocal } from "@/lib/pedidos-franquicia-modelo";
+import { leerCostosOperador } from "@/lib/costos-operador";
+import { COSTOS_OPERADOR_VACIO } from "@/lib/costos-operador-modelo";
+import { controlInventarioActivo } from "@/lib/control-inventario";
 import { leerStockFranquicias } from "@/lib/stock-franquicia";
 import { leerProductos } from "@/lib/productos";
 import { permisosCajaDe } from "@/lib/permisos-caja";
@@ -82,23 +86,30 @@ export default async function CajaPage({
       : operador?.franquiciaId || "";
   const aislada = Boolean(franquiciaId) && franquiciaId !== ID_FRANQUICIA_CASA;
   const stockLocal = aislada ? stockFranquicias[franquiciaId] ?? {} : null;
+  const deCasa = (v: { franquiciaId?: string }) => !v.franquiciaId || v.franquiciaId === ID_FRANQUICIA_CASA;
   const ventasVisibles = aislada
     ? ventas.filter((v) => v.franquiciaId === franquiciaId)
     : central
       ? ventas
-      : ventas.filter((v) => !v.franquiciaId);
+      : ventas.filter(deCasa);
   // Casa (garay-1005) y local sin id: ventas viejas a veces no tienen franquiciaId.
   // No las filtremos de más o el panel de deudas pierde comprobantes.
   const historialVisible = aislada
     ? historial.filter((v) => v.franquiciaId === franquiciaId || !v.franquiciaId)
     : central
       ? historial
-      : historial.filter((v) => !v.franquiciaId || v.franquiciaId === franquiciaId);
+      : historial.filter(deCasa);
 
-  const locales = central ? await leerFranquicias() : [];
-  const pedidosDeLocal = franquiciaId
-    ? pedidosFranquicia.filter((p) => p.franquiciaId === franquiciaId)
-    : pedidosFranquicia;
+  const localId = franquiciaId || ID_FRANQUICIA_CASA;
+  const puedeControl = central || esFranquiciada(sesion.rol);
+  const [locales, costosOperador, control] = await Promise.all([
+    central ? leerFranquicias() : Promise.resolve([]),
+    central ? leerCostosOperador() : Promise.resolve(COSTOS_OPERADOR_VACIO),
+    puedeControl ? controlInventarioActivo(localId) : Promise.resolve(null),
+  ]);
+  const pedidosDeLocal = central
+    ? pedidosFranquicia
+    : pedidosFranquicia.filter((p) => p.franquiciaId === localId).map(pedidoParaLocal);
   const precioOperadorPorProducto = new Map<string, number>();
   for (const pedido of [...pedidosDeLocal].sort((a, b) => a.creadoEn.localeCompare(b.creadoEn))) {
     for (const linea of pedido.lineas) {
@@ -115,7 +126,9 @@ export default async function CajaPage({
       esAdmin={sesion.rol === "admin"}
       esSuper={sesion.rol === "admin" || sesion.rol === "superadmin"}
       rol={sesion.rol}
-      margenGanancia={ajustes.margenGanancia}
+      margenGanancia={central ? ajustes.margenGanancia : 0}
+      costosOperador={costosOperador}
+      controlInventario={control}
       ultimaFactura={ultimoNumeroSinCae(historial)}
       ultimaFacturaCae={ultimoNumeroConCae(historial)}
       ventas={ventasVisibles}
@@ -129,18 +142,22 @@ export default async function CajaPage({
         precio: precioLista(p, ajustes),
         stock: stockLocal ? (stockLocal[p.id] ?? 0) : typeof p.stock === "number" ? p.stock : null,
         stockMinimo: typeof p.stockMinimo === "number" ? p.stockMinimo : null,
-        costo: esFranquiciada(sesion.rol) ? null : typeof p.costo === "number" ? p.costo : null,
-        margen: esFranquiciada(sesion.rol) ? null : typeof p.margen === "number" ? p.margen : null,
-        proveedorId: esFranquiciada(sesion.rol) ? "" : p.proveedorId ?? "",
-        precioOperador: esFranquiciada(sesion.rol) ? precioOperadorPorProducto.get(p.id) ?? null : null,
+        costo: typeof p.costo === "number" ? p.costo : null,
+        margen: typeof p.margen === "number" ? p.margen : null,
+        proveedorId: central ? p.proveedorId ?? "" : "",
+        precioOperador: central ? null : precioOperadorPorProducto.get(p.id) ?? null,
         mostrarEnCaja: p.mostrarEnCaja !== false,
         codigosBarra: p.codigosBarra ?? [],
         imagen: p.imagen?.trim() || "",
       }))}
-      proveedores={esFranquiciada(sesion.rol) ? [] : proveedores}
-      pedidosProveedor={esFranquiciada(sesion.rol) ? [] : pedidosProveedor}
+      proveedores={central ? proveedores : []}
+      pedidosProveedor={central ? pedidosProveedor : []}
       regularizaciones={regularizaciones}
-      entradas={entradas}
+      entradas={
+        central
+          ? entradas
+          : entradas.map((e) => ({ ...e, costoAnterior: null, costoNuevo: 0, margen: 0 }))
+      }
       personas={usuarios.map((u) => {
         const publico = sinPassword(u);
         const fiado = cuentas.clientes.find(
@@ -260,7 +277,15 @@ export default async function CajaPage({
           };
         })
         .filter((d) => d.debe > 0)}
-      fichaProductos={productos}
+      fichaProductos={
+        central
+          ? productos
+          : productos.map((p) => {
+              const copia = { ...p };
+              delete copia.proveedorId;
+              return copia;
+            })
+      }
       fichaRubros={rubros}
       descuentoClienteGenerico={ajustes.descuentoClienteGenerico}
       recargoWeb={ajustes.recargoWeb}
@@ -295,14 +320,23 @@ export default async function CajaPage({
             nota: p.nota,
           };
         })}
-      comprobantes={comprobantes}
+      comprobantes={
+        central
+          ? comprobantes
+          : comprobantes.map((c) => ({
+              ...c,
+              numero: "",
+              proveedorId: "",
+              proveedorNombre: "",
+              total: 0,
+              lineas: c.lineas.map((l) => ({ ...l, costo: 0 })),
+            }))
+      }
       envio={ajustes.envio}
       permitirVentaSinStock={ajustes.permitirVentaSinStock}
       mostrarStockEnCaja={ajustes.mostrarStockEnCaja}
       franquiciaId={franquiciaId}
-      pedidosFranquicia={
-        franquiciaId ? pedidosFranquicia.filter((p) => p.franquiciaId === franquiciaId) : pedidosFranquicia
-      }
+      pedidosFranquicia={pedidosDeLocal}
       franquicias={locales}
       incidencias={incidencias}
       arqueo={arqueo}

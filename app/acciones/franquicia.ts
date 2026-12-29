@@ -1,35 +1,52 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { actualizarFranquicia, guardarFranquicia, guardarRecepcionFranquicia, leerFranquicias } from "@/lib/franquicias";
+import { guardarCostosOperador, leerCostosOperador } from "@/lib/costos-operador";
+import type { CostoOperador } from "@/lib/costos-operador-modelo";
 import {
-  cotizarPedidoFranquicia,
+  actualizarFranquicia,
+  guardarFranquicia,
+  guardarRecepcionFranquicia,
+  ID_FRANQUICIA_CASA,
+  leerFranquicias,
+} from "@/lib/franquicias";
+import {
   crearPedidoFranquicia,
+  despacharPedidoFranquicia,
   leerPedidosFranquicia,
   recepcionarPedidoFranquicia,
 } from "@/lib/pedidos-franquicia";
-import { esFranquiciada, esSuperAdmin, puedeAdministrarFranquicias } from "@/lib/roles";
+import { pedidoParaLocal } from "@/lib/pedidos-franquicia-modelo";
+import { permisosCajaDe, type PermisoCaja } from "@/lib/permisos-caja";
+import { esFranquiciada, esUsuarioLocal, puedeAdministrarFranquicias } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
-import { crearUsuarioAdmin, listarUsuarios } from "@/lib/usuarios";
+import { buscarUsuarioPorEmail, crearUsuarioAdmin } from "@/lib/usuarios";
 import { leerRubros } from "@/lib/rubros";
 import { leerProductos } from "@/lib/productos";
 
 export type EstadoFranquicia = { error?: string; ok?: string } | null;
 
-async function franquiciaDeSesion() {
+async function franquiciaDeSesion(permisos: PermisoCaja[] = []) {
   const sesion = await getSesion();
-  if (!sesion) return null;
-  if (esSuperAdmin(sesion.rol)) return { sesion, franquiciaId: "" };
-  const usuario = (await listarUsuarios()).find((u) => u.email === sesion.email);
+  if (!sesion || !esUsuarioLocal(sesion.rol)) return null;
+  const usuario = await buscarUsuarioPorEmail(sesion.email);
   if (!usuario) return null;
-  const franquiciaId = esFranquiciada(usuario.rol) ? usuario.franquiciaId || usuario.id : usuario.franquiciaId || "";
-  if (!franquiciaId) return null;
+  const tiene = permisosCajaDe(usuario.rol, usuario.permisosCaja, usuario.franquiciaId);
+  if (permisos.length > 0 && !permisos.some((p) => tiene.includes(p))) return null;
+  const franquiciaId = esFranquiciada(usuario.rol)
+    ? usuario.franquiciaId || usuario.id
+    : usuario.franquiciaId || ID_FRANQUICIA_CASA;
   return { sesion, franquiciaId };
 }
 
+async function exigirOperador() {
+  const sesion = await getSesion();
+  return sesion && puedeAdministrarFranquicias(sesion.rol) ? sesion : null;
+}
+
 export async function pedirMercaderiaFranquicia(form: FormData): Promise<EstadoFranquicia> {
-  const quien = await franquiciaDeSesion();
-  if (!quien?.franquiciaId) return { error: "Solo una franquicia puede armar este pedido." };
+  const quien = await franquiciaDeSesion(["pedidos", "stock"]);
+  if (!quien) return { error: "No tenés permiso para pedir mercadería." };
   const locales = await leerFranquicias();
   const local = locales.find((f) => f.id === quien.franquiciaId);
   if (local && local.recibePedidos === false) {
@@ -41,6 +58,7 @@ export async function pedirMercaderiaFranquicia(form: FormData): Promise<EstadoF
   } catch {
     return { error: "El pedido no se pudo leer." };
   }
+  if (!Array.isArray(crudo)) return { error: "El pedido no se pudo leer." };
   const productos = await leerProductos();
   const rubros = await leerRubros(productos.map((p) => p.seccion));
   const etiqueta = Object.fromEntries(rubros.map((r) => [r.clave, r.etiqueta]));
@@ -52,41 +70,89 @@ export async function pedirMercaderiaFranquicia(form: FormData): Promise<EstadoF
   });
   if ("error" in resultado) return { error: resultado.error };
   revalidatePath("/caja");
-  return { ok: `Pedido ${resultado.numero} enviado al operador central. No incluye proveedores.` };
+  return { ok: `Pedido ${resultado.numero} enviado al operador central.` };
 }
 
-export async function cotizarFranquicia(form: FormData): Promise<EstadoFranquicia> {
-  const sesion = await getSesion();
-  if (!puedeAdministrarFranquicias(sesion?.rol)) {
-    return { error: "Solo el operador central pone el precio de costo a la franquicia." };
-  }
-  let precios: { productoId?: string; precio?: number }[] = [];
+function opcional(valor: unknown) {
+  if (valor == null || valor === "") return null;
+  const n = Number(valor);
+  return Number.isFinite(n) ? n : null;
+}
+
+export async function despacharPedidoOperador(form: FormData): Promise<EstadoFranquicia> {
+  if (!(await exigirOperador())) return { error: "Solo el operador central procesa estos pedidos." };
+  let crudo: Record<string, unknown>[] = [];
   try {
-    precios = JSON.parse(String(form.get("precios") ?? "[]"));
+    crudo = JSON.parse(String(form.get("lineas") ?? "[]"));
   } catch {
-    return { error: "Los precios no se pudieron leer." };
+    return { error: "El pedido no se pudo leer." };
   }
-  const resultado = await cotizarPedidoFranquicia({
+  if (!Array.isArray(crudo)) return { error: "El pedido no se pudo leer." };
+  const despachar = form.get("despachar") === "1";
+  const resultado = await despacharPedidoFranquicia({
     id: String(form.get("id") ?? ""),
-    entregar: form.get("entregar") === "1",
-    precios: precios.map((p) => ({ productoId: String(p.productoId ?? ""), precio: Number(p.precio) || 0 })),
+    despachar,
+    lineas: crudo.map((l) => ({
+      productoId: String(l.productoId ?? ""),
+      enviado: Number(l.enviado) || 0,
+      precio: Number(l.precio) || 0,
+      costo: opcional(l.costo),
+      recargo: opcional(l.recargo),
+    })),
   });
   if ("error" in resultado) return { error: resultado.error };
   revalidatePath("/caja");
   return {
-    ok: `Pedido ${resultado.numero} cotizado. La franquicia confirma la entrada en Entrada de stock.`,
+    ok: despachar
+      ? `Pedido ${resultado.numero} enviado al local con ${resultado.unidades} unidades.`
+      : `Borrador del pedido ${resultado.numero} guardado.`,
   };
 }
 
+export async function guardarCostosOperadorCaja(form: FormData): Promise<EstadoFranquicia> {
+  if (!(await exigirOperador())) return { error: "Solo el operador central configura costos y recargos." };
+  const recargoGeneral = Number(String(form.get("recargoGeneral") ?? "").replace(",", "."));
+  if (!Number.isFinite(recargoGeneral) || recargoGeneral < 0 || recargoGeneral > 1000) {
+    return { error: "El recargo general tiene que estar entre 0 y 1000." };
+  }
+  let crudo: Record<string, unknown>[] = [];
+  try {
+    crudo = JSON.parse(String(form.get("productos") ?? "[]"));
+  } catch {
+    return { error: "Los costos no se pudieron leer." };
+  }
+  if (!Array.isArray(crudo)) return { error: "Los costos no se pudieron leer." };
+  const costos = await leerCostosOperador();
+  costos.recargoGeneral = Math.round(recargoGeneral * 10) / 10;
+  for (const item of crudo) {
+    const id = String(item.id ?? "");
+    if (!id) continue;
+    const costo = opcional(item.costo);
+    const recargo = opcional(item.recargo);
+    const fila: CostoOperador = {};
+    if (costo != null && costo > 0) fila.costo = Math.round(costo);
+    if (recargo != null) {
+      if (recargo < 0 || recargo > 1000) return { error: "Los recargos tienen que estar entre 0 y 1000." };
+      fila.recargo = Math.round(recargo * 10) / 10;
+    }
+    if (fila.costo === undefined && fila.recargo === undefined) delete costos.productos[id];
+    else costos.productos[id] = fila;
+  }
+  await guardarCostosOperador(costos);
+  revalidatePath("/caja");
+  return { ok: "Guardamos tus costos y recargos." };
+}
+
 export async function recepcionarPedidoFranquiciaCaja(form: FormData): Promise<EstadoFranquicia> {
-  const quien = await franquiciaDeSesion();
-  if (!quien?.franquiciaId) return { error: "Solo el local puede confirmar la recepción." };
+  const quien = await franquiciaDeSesion(["stock"]);
+  if (!quien) return { error: "Solo el local puede confirmar la recepción." };
   let lineas: { productoId?: string; recibido?: number; precioVenta?: number }[] = [];
   try {
     lineas = JSON.parse(String(form.get("lineas") ?? "[]"));
   } catch {
     return { error: "No se pudo leer la recepción." };
   }
+  if (!Array.isArray(lineas)) return { error: "No se pudo leer la recepción." };
   const resultado = await recepcionarPedidoFranquicia({
     id: String(form.get("id") ?? ""),
     franquiciaId: quien.franquiciaId,
@@ -170,8 +236,8 @@ export async function listarParaCaja() {
   const sesion = await getSesion();
   if (!sesion) return [];
   const pedidos = await leerPedidosFranquicia();
-  if (puedeAdministrarFranquicias(sesion.rol) || esSuperAdmin(sesion.rol)) return pedidos;
-  const quien = await franquiciaDeSesion();
-  if (!quien?.franquiciaId) return [];
-  return pedidos.filter((p) => p.franquiciaId === quien.franquiciaId);
+  if (puedeAdministrarFranquicias(sesion.rol)) return pedidos;
+  const quien = await franquiciaDeSesion(["pedidos", "stock"]);
+  if (!quien) return [];
+  return pedidos.filter((p) => p.franquiciaId === quien.franquiciaId).map(pedidoParaLocal);
 }

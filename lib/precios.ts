@@ -52,11 +52,15 @@ export function precioPromoDe(
 }
 
 export function armarVitrina(
-  producto: Producto,
+  original: Producto,
   sesion: SesionPublica | null,
   ajustes: AjustesPrecios,
   oferta?: Oferta | null,
 ): ProductoVitrina {
+  const producto: Producto = { ...original };
+  delete producto.costo;
+  delete producto.margen;
+  delete producto.proveedorId;
   const lista = precioWeb(producto, ajustes);
   const especial = sesion?.rol === "cliente" ? Math.min(100, Math.max(0, Math.round(sesion.descuento ?? 0))) : 0;
   const general = Math.max(0, descuentoClienteDe(producto.seccion, ajustes));

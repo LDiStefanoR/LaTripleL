@@ -29,14 +29,16 @@ import {
   actualizarInventarioCaja,
   entrarComprobanteCaja,
   regularizarStockCaja,
-  ponerStockEnCeroCaja,
   type EstadoDeposito,
 } from "@/app/acciones/deposito";
 import { guardarDatosLocal, leerDatosLocal } from "@/app/acciones/local";
 import { guardarConfigArqueoCaja } from "@/app/acciones/turno";
 import { CajaArca, type ResumenArcaVista } from "@/components/CajaArca";
 import { AdminFranquicias, EntradaRecepcionFranquicia } from "@/components/CajaFranquicia";
+import { ControlInventarioPanel } from "@/components/CajaControlInventario";
+import type { ControlInventario } from "@/lib/control-inventario-modelo";
 import type { FranquiciaLocal } from "@/lib/franquicias";
+import { esLocalAjeno } from "@/lib/roles";
 import type { PedidoFranquicia } from "@/lib/pedidos-franquicia-modelo";
 import { DEMORA_ENTREGA_BASE, type DatosLocal } from "@/lib/datos-local";
 import { AdminImagesForm } from "@/components/AdminImagesForm";
@@ -120,7 +122,7 @@ export type DeudaCaja = {
   tickets: { id?: string; numero: string; fecha: string; descripcion: string; debe: number }[];
 };
 
-type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "inventario";
+type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "inventario" | "control";
 type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local" | "arca" | "arqueo" | "franquicias";
 type ModoDeposito = "stock" | "mantenimiento" | "clientes" | "productos";
 
@@ -167,6 +169,9 @@ export function CajaDeposito({
   exigirArqueo = false,
   billetesArqueo = [100, 200, 500, 1000, 2000, 10000, 20000],
   onPedidoCentral,
+  esCentral = false,
+  controlInventario = null,
+  puedeControl = false,
   puedeCobrarDeudas = false,
   sinPrestamos = false,
   onSalir,
@@ -206,6 +211,9 @@ export function CajaDeposito({
   exigirArqueo?: boolean;
   billetesArqueo?: number[];
   onPedidoCentral?: () => void;
+  esCentral?: boolean;
+  controlInventario?: ControlInventario | null;
+  puedeControl?: boolean;
   puedeCobrarDeudas?: boolean;
   sinPrestamos?: boolean;
   onSalir: () => void;
@@ -254,8 +262,10 @@ export function CajaDeposito({
     </>
   );
 
+  const esLocalFranquicia = !esCentral;
+  const franquiciaAjena = esLocalAjeno(franquiciaId);
+
   if (modo === "stock" && stock === "menu") {
-    const esLocalFranquicia = !esAdmin && (Boolean(franquiciaId) || gestionaEmpleados);
     return (
       <MenuStock
         onPedido={() => setStock("pedido")}
@@ -266,11 +276,24 @@ export function CajaDeposito({
         ocultarProveedor={esLocalFranquicia}
         onPedidoCentral={esLocalFranquicia ? onPedidoCentral : undefined}
         soloPedidosMercaderia={esLocalFranquicia}
+        onControlInventario={puedeControl ? () => setStock("control") : undefined}
+        controlEnCurso={Boolean(controlInventario)}
       />
     );
   }
 
-  if (modo === "stock" && stock === "pedido") {
+  if (modo === "stock" && stock === "control") {
+    return (
+      <ControlInventarioPanel
+        productos={productos}
+        control={controlInventario}
+        etiqueta={etiqueta}
+        onVolver={() => setStock("menu")}
+      />
+    );
+  }
+
+  if (modo === "stock" && stock === "pedido" && esCentral) {
     return (
       <PedidoProveedorPanel
         productos={productos}
@@ -310,13 +333,12 @@ export function CajaDeposito({
           setStock("menu");
         }}
         onGuardar={(data) => run(() => regularizarStockCaja(data))}
-        onPonerEnCero={esAdmin || esSuper || gestionaEmpleados ? (data) => run(() => ponerStockEnCeroCaja(data)) : undefined}
+        soloBajas={esLocalFranquicia}
       />
     );
   }
 
   if (modo === "stock" && stock === "entrada") {
-    const esLocalFranquicia = !esAdmin && (Boolean(franquiciaId) || gestionaEmpleados);
     if (esLocalFranquicia) {
       return (
         <EntradaRecepcionFranquicia
@@ -361,7 +383,7 @@ export function CajaDeposito({
           setStock("menu");
         }}
         onGuardar={(data) => run(() => actualizarInventarioCaja(data))}
-        soloCantidad={!esAdmin && (Boolean(franquiciaId) || gestionaEmpleados)}
+        soloCantidad={esLocalFranquicia}
       />
     );
   }
@@ -378,7 +400,7 @@ export function CajaDeposito({
                 👥 Empleados
               </button>
             )}
-            {!franquiciaId && (
+            {!franquiciaAjena && (
               <button type="button" className={BOTON} onClick={() => setMant("local")}>
                 🏪 Datos del local
               </button>
@@ -386,9 +408,14 @@ export function CajaDeposito({
             <button type="button" className={BOTON} onClick={() => setMant("clientes")}>
               👤 Clientes
             </button>
-            {!franquiciaId && (
+            {!franquiciaAjena && (
               <button type="button" className={BOTON} onClick={() => setMant("pagos")}>
                 💳 Medios de pago
+              </button>
+            )}
+            {!esCentral && !franquiciaAjena && (
+              <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
+                🗂️ Secciones
               </button>
             )}
             {esAdmin && (
@@ -397,21 +424,19 @@ export function CajaDeposito({
               </button>
             )}
           </GrupoMant>
+          {esCentral && (
           <GrupoMant titulo="Productos">
             <button type="button" className={BOTON} onClick={() => setMant("productos")}>
               📦 Productos
             </button>
-            {!franquiciaId && (
-              <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
-                🗂️ Secciones
-              </button>
-            )}
-            {esAdmin && (
-              <button type="button" className={BOTON} onClick={() => setMant("proveedores")}>
-                🚚 Proveedores
-              </button>
-            )}
+            <button type="button" className={BOTON} onClick={() => setMant("secciones")}>
+              🗂️ Secciones
+            </button>
+            <button type="button" className={BOTON} onClick={() => setMant("proveedores")}>
+              🚚 Proveedores
+            </button>
           </GrupoMant>
+          )}
           <GrupoMant titulo="Web y cuentas">
             {esAdmin && (
               <button type="button" className={BOTON} onClick={() => setMant("catalogo")}>
@@ -430,7 +455,7 @@ export function CajaDeposito({
             )}
           </GrupoMant>
           <GrupoMant titulo="Facturación">
-            {!franquiciaId && (
+            {!franquiciaAjena && (
               <button type="button" className={BOTON} onClick={() => setMant("arca")}>
                 🏛️ ARCA
               </button>
@@ -553,7 +578,7 @@ export function CajaDeposito({
     );
   }
 
-  if (mant === "productos") {
+  if (mant === "productos" && esCentral) {
     return (
       <div className="px-3 py-4">
         {modo === "mantenimiento" && (
@@ -577,7 +602,7 @@ export function CajaDeposito({
     );
   }
 
-  if (mant === "proveedores") {
+  if (mant === "proveedores" && esCentral) {
     return (
       <FichaSimple
         titulo="Proveedores"
@@ -703,7 +728,7 @@ export function CajaDeposito({
         // Responsable del local: ve todos los empleados de caja.
         if (gestionaEmpleados) return true;
         // Operador/admin: solo caja central (sin empleados de otros locales).
-        if (esAdmin || esSuper) return !p.franquiciaId;
+        if (esAdmin || esSuper) return !esLocalAjeno(p.franquiciaId);
         return p.franquiciaId === franquiciaId;
       })}
       aviso={aviso}
@@ -1048,7 +1073,7 @@ function Regularizar({
   aviso,
   onVolver,
   onGuardar,
-  onPonerEnCero,
+  soloBajas = false,
 }: {
   productos: ProductoCaja[];
   movimientos: RegularizacionStock[];
@@ -1056,7 +1081,7 @@ function Regularizar({
   aviso: ReactNode;
   onVolver: () => void;
   onGuardar: (data: FormData) => Promise<EstadoDeposito>;
-  onPonerEnCero?: (data: FormData) => Promise<EstadoDeposito>;
+  soloBajas?: boolean;
 }) {
   const [q, setQ] = useState("");
   const [elegido, setElegido] = useState<string | null>(null);
@@ -1064,7 +1089,6 @@ function Regularizar({
   const [motivo, setMotivo] = useState("");
   const [errorLocal, setErrorLocal] = useState("");
   const [cargaRapida, setCargaRapida] = useState(false);
-  const [confirmarCero, setConfirmarCero] = useState<string | null>(null);
   const buscador = useRef<HTMLInputElement>(null);
   const cantidad = useRef<HTMLInputElement>(null);
   const coincidencias = useMemo(() => {
@@ -1118,7 +1142,9 @@ function Regularizar({
       <p className={caja.kicker}>Stock del local</p>
       <h2 className="font-display text-2xl font-bold">Regularizar stock</h2>
       <p className="mt-1 text-sm text-neutral-600">
-        Aumentá o descontá cantidades. Cada cambio genera una incidencia con fecha, usuaria, producto y motivo.
+        {soloBajas
+          ? "Acá solo podés descontar stock. Para sumar mercadería, recibí un pedido en Entrada de stock."
+          : "Aumentá o descontá cantidades. Cada cambio genera una incidencia con fecha, usuaria, producto y motivo."}
         {baja ? " El descuento exige un motivo claro." : ""}
       </p>
       <div className="mt-3">{aviso}</div>
@@ -1140,10 +1166,12 @@ function Regularizar({
           placeholder="Escaneá el código de barras o buscá por nombre o código"
           className={`${CAMPO} max-w-md flex-1`}
         />
-        <label className="flex items-center gap-2 text-sm font-bold">
-          <input type="checkbox" checked={cargaRapida} onChange={(e) => setCargaRapida(e.target.checked)} />
-          Carga rápida
-        </label>
+        {!soloBajas && (
+          <label className="flex items-center gap-2 text-sm font-bold">
+            <input type="checkbox" checked={cargaRapida} onChange={(e) => setCargaRapida(e.target.checked)} />
+            Carga rápida
+          </label>
+        )}
       </div>
       <p className="mt-1 text-xs font-semibold text-neutral-500">
         {q.trim() ? `${coincidencias.length} coincidencias` : `${productos.length} productos`}
@@ -1173,12 +1201,16 @@ function Regularizar({
       {producto && (
         <form
           className={`mt-4 grid gap-3 rounded-2xl border p-4 ${
-            baja ? "border-cape/40 bg-red-50" : aumento ? "border-emerald-300 bg-emerald-50" : "border-neutral-200 bg-white"
+            baja ? "border-cape/40 bg-red-50" : aumento && !soloBajas ? "border-emerald-300 bg-emerald-50" : "border-neutral-200 bg-white"
           }`}
           onSubmit={(e) => {
             e.preventDefault();
             if (!Number.isFinite(nuevo) || nuevo < 0) {
               setErrorLocal("Ingresá un stock válido (0 o más).");
+              return;
+            }
+            if (soloBajas && !baja) {
+              setErrorLocal("Solo podés poner una cantidad menor al stock actual.");
               return;
             }
             if (baja && motivo.trim().length < 3) {
@@ -1212,11 +1244,11 @@ function Regularizar({
             <span className="mt-1 block text-xs font-semibold text-neutral-600">
               Actual: {stockActual == null ? "sin control" : stockActual}
               {Number.isFinite(nuevo) ? ` → nuevo: ${nuevo}` : ""}
-              {baja ? " · DESCUENTO" : aumento ? " · AUMENTO" : ""}
+              {baja ? " · DESCUENTO" : aumento ? (soloBajas ? " · NO SE PUEDE SUMAR" : " · AUMENTO") : ""}
             </span>
           </p>
           <label className="text-sm font-bold">
-            Stock contado
+            {soloBajas ? "Stock que queda" : "Stock contado"}
             <input
               ref={cantidad}
               value={contado}
@@ -1238,7 +1270,7 @@ function Regularizar({
               rows={cargaRapida && !baja ? 1 : 3}
               required={baja || !cargaRapida}
               placeholder={
-                baja
+                baja || soloBajas
                   ? "Ej. rotura, vencido, error de carga, merma…"
                   : "Ej. se encontró mercadería, corrección de inventario…"
               }
@@ -1247,7 +1279,7 @@ function Regularizar({
           </label>
           <button
             type="submit"
-            disabled={pending}
+            disabled={pending || (soloBajas && !baja)}
             className={`${baja ? caja.peligroAlto : caja.primarioAlto} disabled:opacity-50`}
           >
             {pending ? "Guardando…" : baja ? "Descontar y registrar incidencia" : "Guardar y registrar incidencia"}
@@ -1257,57 +1289,6 @@ function Regularizar({
       <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>
         Volver
       </button>
-      {onPonerEnCero && (
-        <div className="mt-8 rounded-2xl border border-cape/40 bg-red-50 p-4">
-          <h3 className="text-lg font-black text-cape">Poner todo el stock en 0</h3>
-          <p className="mt-1 text-sm text-neutral-700">
-            Deja todos los productos en 0 para empezar a cargar desde cero con el buscador de arriba. Mientras tanto,
-            la caja no deja vender productos en 0 salvo que esté permitida la venta sin stock. Queda registrado como incidencia.
-          </p>
-          {confirmarCero == null ? (
-            <button type="button" className={`${caja.peligroAlto} mt-3`} onClick={() => setConfirmarCero("")}>
-              Poner todo en 0
-            </button>
-          ) : (
-            <form
-              className="mt-3 flex flex-wrap items-end gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const data = new FormData();
-                data.set("confirmar", confirmarCero);
-                void onPonerEnCero(data).then((resultado) => {
-                  if (!resultado?.ok) return;
-                  setConfirmarCero(null);
-                  setElegido(null);
-                  setQ("");
-                  setCargaRapida(true);
-                  buscador.current?.focus();
-                });
-              }}
-            >
-              <label className="text-sm font-bold">
-                Escribí CERO para confirmar
-                <input
-                  autoFocus
-                  value={confirmarCero}
-                  onChange={(e) => setConfirmarCero(e.target.value)}
-                  className={`${CAMPO} mt-1 w-40`}
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={pending || confirmarCero.trim().toUpperCase() !== "CERO"}
-                className={`${caja.peligroAlto} disabled:opacity-50`}
-              >
-                {pending ? "Poniendo en 0…" : "Confirmar"}
-              </button>
-              <button type="button" className={caja.boton} onClick={() => setConfirmarCero(null)}>
-                Cancelar
-              </button>
-            </form>
-          )}
-        </div>
-      )}
       {movimientos.length > 0 && (
         <>
           <h3 className="mt-8 text-lg font-black">Últimos cambios</h3>

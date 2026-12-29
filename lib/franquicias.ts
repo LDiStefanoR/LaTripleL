@@ -1,6 +1,8 @@
 import { escribirJsonData, leerJsonData } from "@/lib/data-fs";
 
-export const ID_FRANQUICIA_CASA = "garay-1005";
+import { ID_LOCAL_CASA } from "@/lib/roles";
+
+export const ID_FRANQUICIA_CASA = ID_LOCAL_CASA;
 
 export type FranquiciaLocal = {
   id: string;

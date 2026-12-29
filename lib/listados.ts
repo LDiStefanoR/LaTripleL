@@ -1,3 +1,4 @@
+import { COSTOS_OPERADOR_VACIO, precioConRecargo, recargoDe, type CostosOperador } from "@/lib/costos-operador-modelo";
 import { formatoPesos, nombreVitrina } from "@/lib/format";
 import { diaArgentina, etiquetaFormaPago, fechaHoraVenta } from "@/lib/venta-texto";
 
@@ -22,6 +23,8 @@ export type TipoListado =
   | "salidas-caja"
   | "pedidos-operador"
   | "ventas-franquicia"
+  | "reventa-productos"
+  | "margenes-operador"
   | "comprobantes-arca"
   | "tickets-sin-cae"
   | "notas-credito";
@@ -90,6 +93,8 @@ export type PedidoFranquiciaListado = {
   estado: string;
   articulos: number;
   total: number;
+  despachado?: boolean;
+  lineas?: { productoId: string; codigo: string; nombre: string; cantidad: number; precio: number; costo?: number }[];
 };
 
 export type PagoListado = {
@@ -133,11 +138,24 @@ const TITULOS: Record<TipoListado, string> = {
   "compras-proveedor": "Comprobantes de recepción",
   "salidas-caja": "Extracciones / gastos de caja",
   "pedidos-operador": "Pedidos al operador central",
-  "ventas-franquicia": "Ventas a franquicias",
+  "ventas-franquicia": "Reventa al local por pedido",
+  "reventa-productos": "Ganancia de reventa por producto",
+  "margenes-operador": "Costos y márgenes del operador",
   "comprobantes-arca": "Comprobantes con CAE",
   "tickets-sin-cae": "Tickets sin CAE",
   "notas-credito": "Notas de crédito / devoluciones",
 };
+
+export const LISTADOS_CENTRALES: TipoListado[] = [
+  "compras-proveedor",
+  "ventas-franquicia",
+  "reventa-productos",
+  "margenes-operador",
+];
+
+function pct(ganancia: number, costo: number) {
+  return costo > 0 ? `${Math.round((ganancia / costo) * 1000) / 10}%` : "—";
+}
 
 export function tituloListado(tipo: TipoListado) {
   return TITULOS[tipo];
@@ -245,6 +263,7 @@ export function armarListado(
     retiros?: RetiroListado[];
     pagos?: PagoListado[];
     pedidosFranquicia?: PedidoFranquiciaListado[];
+    costosOperador?: CostosOperador;
   },
   filtro: FiltroListado = {},
 ): TablaListado {
@@ -338,7 +357,91 @@ export function armarListado(
     };
   }
 
-  if (tipo === "pedidos-operador" || tipo === "ventas-franquicia") {
+  if (tipo === "ventas-franquicia" || tipo === "reventa-productos" || tipo === "margenes-operador") {
+    const costos = datos.costosOperador ?? COSTOS_OPERADOR_VACIO;
+    if (tipo === "margenes-operador") {
+      const filas = datos.productos
+        .filter((p) => !esPrestamoEfectivo(p) && coincide(q, [p.codigo, p.nombre, datos.etiqueta[p.seccion] ?? p.seccion]))
+        .map((p) => {
+          const costo = costos.productos[p.id]?.costo;
+          const recargo = recargoDe(costos, p.id);
+          const reventa = costo ? precioConRecargo(costo, recargo) : null;
+          return [
+            p.codigo,
+            nombreVitrina(p.nombre),
+            costo ? formatoPesos(costo) : "Sin costo",
+            `${recargo}%`,
+            reventa == null ? "—" : formatoPesos(reventa),
+            reventa == null || !costo ? "—" : formatoPesos(reventa - costo),
+          ];
+        });
+      return {
+        titulo: TITULOS[tipo],
+        columnas: ["Código", "Producto", "Mi costo", "Recargo", "Precio al local", "Ganancia c/u"],
+        filas,
+      };
+    }
+    const pedidos = (datos.pedidosFranquicia ?? [])
+      .filter((p) => p.despachado && enRango(p.creadoEn, filtro))
+      .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
+    const columnasFinales = ["Mi costo", "Venta al local", "Ganancia", "Margen"];
+    if (tipo === "ventas-franquicia") {
+      const lista = pedidos.filter((p) => coincide(q, [String(p.numero), p.franquicia, p.estado]));
+      let unidadesT = 0;
+      let costoT = 0;
+      let ventaT = 0;
+      const filas = lista.map((p) => {
+        const costo = (p.lineas ?? []).reduce((s, l) => s + (l.costo ?? 0) * l.cantidad, 0);
+        unidadesT += p.articulos;
+        costoT += costo;
+        ventaT += p.total;
+        return [
+          String(p.numero),
+          fechaHoraVenta(p.creadoEn).dia,
+          p.franquicia,
+          p.estado,
+          String(p.articulos),
+          formatoPesos(costo),
+          formatoPesos(p.total),
+          formatoPesos(p.total - costo),
+          pct(p.total - costo, costo),
+        ];
+      });
+      if (filas.length > 0) {
+        filas.push(["", "Total", "", "", String(unidadesT), formatoPesos(costoT), formatoPesos(ventaT), formatoPesos(ventaT - costoT), pct(ventaT - costoT, costoT)]);
+      }
+      return { titulo: TITULOS[tipo], columnas: ["Pedido", "Día", "Local", "Estado", "Unidades", ...columnasFinales], filas };
+    }
+    const mapa = new Map<string, { codigo: string; nombre: string; unidades: number; costo: number; venta: number }>();
+    for (const p of pedidos) {
+      for (const l of p.lineas ?? []) {
+        if (l.cantidad < 1 || !coincide(q, [l.codigo, l.nombre])) continue;
+        const fila = mapa.get(l.productoId) ?? { codigo: l.codigo, nombre: l.nombre, unidades: 0, costo: 0, venta: 0 };
+        fila.unidades += l.cantidad;
+        fila.costo += (l.costo ?? 0) * l.cantidad;
+        fila.venta += l.precio * l.cantidad;
+        mapa.set(l.productoId, fila);
+      }
+    }
+    const lista = [...mapa.values()].sort((a, b) => b.venta - b.costo - (a.venta - a.costo));
+    const filas = lista.map((f) => [
+      f.codigo,
+      nombreVitrina(f.nombre),
+      String(f.unidades),
+      formatoPesos(f.costo),
+      formatoPesos(f.venta),
+      formatoPesos(f.venta - f.costo),
+      pct(f.venta - f.costo, f.costo),
+    ]);
+    if (filas.length > 0) {
+      const costo = lista.reduce((s, f) => s + f.costo, 0);
+      const venta = lista.reduce((s, f) => s + f.venta, 0);
+      filas.push(["", "Total", String(lista.reduce((s, f) => s + f.unidades, 0)), formatoPesos(costo), formatoPesos(venta), formatoPesos(venta - costo), pct(venta - costo, costo)]);
+    }
+    return { titulo: TITULOS[tipo], columnas: ["Código", "Producto", "Unidades", ...columnasFinales], filas };
+  }
+
+  if (tipo === "pedidos-operador") {
     const lista = (datos.pedidosFranquicia ?? [])
       .filter((p) => enRango(p.creadoEn, filtro) && coincide(q, [String(p.numero), p.franquicia, p.estado]))
       .sort((a, b) => b.creadoEn.localeCompare(a.creadoEn));
@@ -358,7 +461,7 @@ export function armarListado(
     }
     return {
       titulo: TITULOS[tipo],
-      columnas: ["Pedido", "Día", tipo === "ventas-franquicia" ? "Franquicia" : "Destino", "Estado", "Artículos", "Importe"],
+      columnas: ["Pedido", "Día", "Destino", "Estado", "Artículos", "Importe"],
       filas,
     };
   }
