@@ -6,6 +6,7 @@ import {
   actualizarFranquiciaCaja,
   crearFranquiciaCaja,
   guardarRecepcionFranquiciaCaja,
+  guardarAumentoStockLocalCaja,
   pedirMercaderiaFranquicia,
   recepcionarPedidoFranquiciaCaja,
 } from "@/app/acciones/franquicia";
@@ -418,11 +419,13 @@ export function PedidoFranquiciaPanel({
 export function AdminFranquicias({
   pedidos,
   locales = [],
+  aumentoPorLocal = {},
   onVolver,
   onPedidos,
 }: {
   pedidos: PedidoFranquicia[];
   locales?: FranquiciaLocal[];
+  aumentoPorLocal?: Record<string, { usuarioId: string; nombre: string; permitido: boolean }>;
   onVolver: () => void;
   onPedidos?: () => void;
 }) {
@@ -499,6 +502,26 @@ export function AdminFranquicias({
                 )}
               </span>
             </div>
+            {aumentoPorLocal[local.id] && (
+              <label className="mt-2 flex items-center gap-2 text-xs font-bold">
+                <input
+                  type="checkbox"
+                  checked={aumentoPorLocal[local.id].permitido}
+                  disabled={pending}
+                  onChange={(e) => {
+                    const data = new FormData();
+                    data.set("id", aumentoPorLocal[local.id].usuarioId);
+                    data.set("permitir", e.target.checked ? "1" : "0");
+                    start(async () => {
+                      const r = await guardarAumentoStockLocalCaja(data);
+                      setAviso(r?.ok || r?.error || "");
+                      if (r?.ok) router.refresh();
+                    });
+                  }}
+                />
+                {aumentoPorLocal[local.id].nombre} puede aumentar stock, costos y precios de venta
+              </label>
+            )}
             {editando === local.id && (
               <form
                 className="mt-3 grid gap-2 sm:grid-cols-2"

@@ -28,7 +28,7 @@ import { COSTOS_OPERADOR_VACIO } from "@/lib/costos-operador-modelo";
 import { controlInventarioActivo } from "@/lib/control-inventario";
 import { leerStockFranquicias } from "@/lib/stock-franquicia";
 import { leerProductos } from "@/lib/productos";
-import { permisosCajaDe } from "@/lib/permisos-caja";
+import { permisosCajaDe, SIN_AUMENTO_STOCK } from "@/lib/permisos-caja";
 import { esFranquiciada, puedeCobrar } from "@/lib/roles";
 import { leerRubros } from "@/lib/rubros";
 import { getSesion } from "@/lib/sesion";
@@ -107,6 +107,18 @@ export default async function CajaPage({
     central ? leerCostosOperador() : Promise.resolve(COSTOS_OPERADOR_VACIO),
     puedeControl ? controlInventarioActivo(localId) : Promise.resolve(null),
   ]);
+  const aumentoPorLocal: Record<string, { usuarioId: string; nombre: string; permitido: boolean }> = {};
+  if (central) {
+    for (const u of usuarios) {
+      if (!esFranquiciada(u.rol)) continue;
+      const idLocal = u.franquiciaId || u.id;
+      aumentoPorLocal[idLocal] = {
+        usuarioId: u.id,
+        nombre: u.nombre,
+        permitido: !(u.permisosCaja ?? []).includes(SIN_AUMENTO_STOCK),
+      };
+    }
+  }
   const pedidosDeLocal = central
     ? pedidosFranquicia
     : pedidosFranquicia.filter((p) => p.franquiciaId === localId).map(pedidoParaLocal);
@@ -142,7 +154,17 @@ export default async function CajaPage({
         precio: precioLista(p, ajustes),
         stock: stockLocal ? (stockLocal[p.id] ?? 0) : typeof p.stock === "number" ? p.stock : null,
         stockMinimo: typeof p.stockMinimo === "number" ? p.stockMinimo : null,
-        costo: typeof p.costo === "number" ? p.costo : null,
+        costo:
+          central ||
+          permisosCajaDe(
+            sesion.rol,
+            usuarios.find((u) => normalizarEmail(u.email) === normalizarEmail(sesion.email))?.permisosCaja,
+            franquiciaId || undefined,
+          ).includes("aumentoStock")
+            ? typeof p.costo === "number"
+              ? p.costo
+              : null
+            : null,
         margen: typeof p.margen === "number" ? p.margen : null,
         proveedorId: central ? p.proveedorId ?? "" : "",
         precioOperador: central ? null : precioOperadorPorProducto.get(p.id) ?? null,
@@ -338,6 +360,7 @@ export default async function CajaPage({
       franquiciaId={franquiciaId}
       pedidosFranquicia={pedidosDeLocal}
       franquicias={locales}
+      aumentoPorLocal={aumentoPorLocal}
       incidencias={incidencias}
       arqueo={arqueo}
       pedidosWeb={pedidosWeb}

@@ -28,6 +28,7 @@ import {
   quitarProveedorCaja,
   actualizarInventarioCaja,
   entrarComprobanteCaja,
+  aumentarStockLocalCaja,
   regularizarStockCaja,
   type EstadoDeposito,
 } from "@/app/acciones/deposito";
@@ -52,7 +53,7 @@ import { digitosMonto, formatoPesos, nombreVitrina, textoMonto } from "@/lib/for
 import type { EscalaEnvio } from "@/types/ajustes";
 import type { MedioPago } from "@/lib/medios-pago";
 import type { EntradaStock, PedidoProveedor, Proveedor, RegularizacionStock } from "@/lib/deposito";
-import { EntradaMercaderia, InventarioProductos, MenuStock, PedidoProveedorPanel } from "@/components/CajaStock";
+import { AumentoStockLocal, EntradaMercaderia, InventarioProductos, MenuStock, PedidoProveedorPanel } from "@/components/CajaStock";
 import type { ProductoCaja } from "@/components/CajaPanel";
 import type { Producto } from "@/types/producto";
 import type { Rubro } from "@/types/rubro";
@@ -122,7 +123,7 @@ export type DeudaCaja = {
   tickets: { id?: string; numero: string; fecha: string; descripcion: string; debe: number }[];
 };
 
-type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "inventario" | "control";
+type PantallaStock = "menu" | "pedido" | "regularizar" | "entrada" | "aumento" | "inventario" | "control";
 type PantallaMant = "menu" | "proveedores" | "clientes" | "empleados" | "productos" | "secciones" | "pagos" | "descuento" | "catalogo" | "envio" | "local" | "arca" | "arqueo" | "franquicias";
 type ModoDeposito = "stock" | "mantenimiento" | "clientes" | "productos";
 
@@ -172,6 +173,8 @@ export function CajaDeposito({
   esCentral = false,
   controlInventario = null,
   puedeControl = false,
+  puedeAumentarStock = false,
+  aumentoPorLocal = {},
   puedeCobrarDeudas = false,
   sinPrestamos = false,
   onSalir,
@@ -214,6 +217,8 @@ export function CajaDeposito({
   esCentral?: boolean;
   controlInventario?: ControlInventario | null;
   puedeControl?: boolean;
+  puedeAumentarStock?: boolean;
+  aumentoPorLocal?: Record<string, { usuarioId: string; nombre: string; permitido: boolean }>;
   puedeCobrarDeudas?: boolean;
   sinPrestamos?: boolean;
   onSalir: () => void;
@@ -276,6 +281,7 @@ export function CajaDeposito({
         ocultarProveedor={esLocalFranquicia}
         onPedidoCentral={esLocalFranquicia ? onPedidoCentral : undefined}
         soloPedidosMercaderia={esLocalFranquicia}
+        onAumento={esLocalFranquicia && puedeAumentarStock ? () => setStock("aumento") : undefined}
         onControlInventario={puedeControl ? () => setStock("control") : undefined}
         controlEnCurso={Boolean(controlInventario)}
       />
@@ -333,7 +339,22 @@ export function CajaDeposito({
           setStock("menu");
         }}
         onGuardar={(data) => run(() => regularizarStockCaja(data))}
-        soloBajas={esLocalFranquicia}
+        soloBajas={esLocalFranquicia && !puedeAumentarStock}
+      />
+    );
+  }
+
+  if (modo === "stock" && stock === "aumento" && esLocalFranquicia && puedeAumentarStock) {
+    return (
+      <AumentoStockLocal
+        productos={productos}
+        pending={pending}
+        aviso={aviso}
+        onVolver={() => {
+          setMensaje(null);
+          setStock("menu");
+        }}
+        onGuardar={(data) => run(() => aumentarStockLocalCaja(data))}
       />
     );
   }
@@ -559,7 +580,14 @@ export function CajaDeposito({
   }
 
   if (mant === "franquicias") {
-    return <AdminFranquicias pedidos={pedidosFranquicia} locales={franquicias} onVolver={() => setMant("menu")} />;
+    return (
+      <AdminFranquicias
+        pedidos={pedidosFranquicia}
+        locales={franquicias}
+        aumentoPorLocal={aumentoPorLocal}
+        onVolver={() => setMant("menu")}
+      />
+    );
   }
 
   if (mant === "pagos") {

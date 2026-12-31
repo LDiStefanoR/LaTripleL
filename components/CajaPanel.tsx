@@ -148,6 +148,7 @@ export function CajaPanel({
   arca,
   pedidosFranquicia = [],
   franquicias = [],
+  aumentoPorLocal = {},
   vistaInicial = "inicio",
   permitirVentaSinStock = false,
   mostrarStockEnCaja = true,
@@ -200,6 +201,7 @@ export function CajaPanel({
   arca?: ResumenArcaVista | null;
   pedidosFranquicia?: PedidoFranquicia[];
   franquicias?: { id: string; nombre: string; direccion: string; telefono: string; titular: string; recibePedidos: boolean; creadoEn: string }[];
+  aumentoPorLocal?: Record<string, { usuarioId: string; nombre: string; permitido: boolean }>;
   vistaInicial?: Vista;
   permitirVentaSinStock?: boolean;
   mostrarStockEnCaja?: boolean;
@@ -1685,6 +1687,7 @@ export function CajaPanel({
           ajustePorSeccion={ajustePorSeccion}
           mediosPago={mediosPago}
           onPedidoCentral={esCentral ? undefined : () => setVista("reposicion")}
+          puedeAumentarStock={permisos.includes("aumentoStock")}
           onSalir={() => setVista("inicio")}
         />
       )}
@@ -1859,6 +1862,7 @@ export function CajaPanel({
           exigirArqueo={arqueo.exigir}
           billetesArqueo={arqueo.billetes}
           franquicias={franquicias}
+          aumentoPorLocal={aumentoPorLocal}
           pedidosFranquicia={pedidosFranquicia}
           onSalir={() => setVista("inicio")}
         />
@@ -1909,6 +1913,7 @@ export function CajaPanel({
         <AdminFranquicias
           pedidos={pedidosFranquicia}
           locales={franquicias}
+          aumentoPorLocal={aumentoPorLocal}
           onVolver={() => setVista("inicio")}
           onPedidos={() => setVista("pedidosFranquicia")}
         />
@@ -2352,7 +2357,11 @@ function MenuCaja({
                 <TarjetaAccion
                   icono={<IconoStock />}
                   titulo="Stock"
-                  detalle="📦 Pedidos de mercadería al operador"
+                  detalle={
+                    permisos.includes("aumentoStock")
+                      ? "Aumento de stock, costos, precios y pedidos"
+                      : "📦 Pedidos de mercadería al operador"
+                  }
                   onClick={onStock}
                 />
               )}

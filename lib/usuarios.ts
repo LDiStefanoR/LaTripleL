@@ -8,7 +8,7 @@ import {
 } from "@/lib/auth-config";
 import { escribirJsonData, leerJsonData } from "@/lib/data-fs";
 import { ID_FRANQUICIA_CASA } from "@/lib/franquicias";
-import { esPermisoCaja } from "@/lib/permisos-caja";
+import { esPermisoCaja, SIN_AUMENTO_STOCK } from "@/lib/permisos-caja";
 import { parseTipoCuenta } from "@/lib/tipo-cuenta";
 import type {
   EstadoCuenta,
@@ -84,7 +84,7 @@ function normalizarUsuario(
         : parseTipoCuenta(raw.tipoCuenta),
     notaInterna: raw.notaInterna?.trim() || "",
     permisosCaja: Array.isArray(raw.permisosCaja)
-      ? raw.permisosCaja.filter(esPermisoCaja)
+      ? raw.permisosCaja.filter((permiso) => esPermisoCaja(permiso) || permiso === SIN_AUMENTO_STOCK)
       : undefined,
     creadoEn: raw.creadoEn ?? new Date().toISOString(),
   };
@@ -371,6 +371,19 @@ export async function crearUsuarioAdmin(datos: {
     if (!usuario.franquiciaId) usuario.franquiciaId = usuario.id;
   }
   usuarios.push(usuario);
+  await escribirArchivo(usuarios);
+  return { usuario: sinPassword(usuario) };
+}
+
+export async function guardarAumentoStockResponsable(id: string, permitir: boolean) {
+  const usuarios = await asegurarSemilla();
+  const usuario = usuarios.find((u) => u.id === id);
+  if (!usuario) return { error: "No encontramos a la responsable de ese local." as const };
+  if (usuario.rol !== "franquiciada" && usuario.rol !== "franquiciado") {
+    return { error: "Ese permiso es de la responsable del local." as const };
+  }
+  const actual = (usuario.permisosCaja ?? []).filter((p) => p !== SIN_AUMENTO_STOCK);
+  usuario.permisosCaja = permitir ? actual : [...actual, SIN_AUMENTO_STOCK];
   await escribirArchivo(usuarios);
   return { usuario: sinPassword(usuario) };
 }

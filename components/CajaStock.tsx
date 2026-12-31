@@ -27,6 +27,7 @@ export function MenuStock({
   onPedidoCentral,
   /** Franquicia / empleado local: pedir, regularizar e inventario; sin compras a proveedor ni precios. */
   soloPedidosMercaderia = false,
+  onAumento,
   onControlInventario,
   controlEnCurso = false,
 }: {
@@ -41,6 +42,7 @@ export function MenuStock({
   /** Franquicia: pedir mercadería al operador (ve precios que él asigna). */
   onPedidoCentral?: () => void;
   soloPedidosMercaderia?: boolean;
+  onAumento?: () => void;
 }) {
   return (
     <section className="mx-auto max-w-5xl px-4 py-6">
@@ -48,7 +50,9 @@ export function MenuStock({
       <h2 className={caja.titulo}>Stock</h2>
       <p className="mt-2 max-w-2xl text-sm text-neutral-600">
         {soloPedidosMercaderia
-          ? "Pedí mercadería al proveedor, mirá las entregas, descontá faltantes y consultá el inventario."
+          ? onAumento
+            ? "Pedí mercadería, sumá lo que llegó con costo y precio de venta, descontá faltantes y consultá el inventario."
+            : "Pedí mercadería al proveedor, mirá las entregas, descontá faltantes y consultá el inventario."
           : "Pedidos, entradas, regularizaciones e inventario del depósito."}
       </p>
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
@@ -83,6 +87,14 @@ export function MenuStock({
         {!soloPedidosMercaderia && !ocultarProveedor && (
           <TarjetaAccion icono={<IconoEntrada />} titulo="Entrada de stock" detalle="Sumar mercadería y actualizar el costo" onClick={onEntrada} />
         )}
+        {soloPedidosMercaderia && onAumento && (
+          <TarjetaAccion
+            icono={<IconoEntrada />}
+            titulo="Aumento de stock"
+            detalle="Buscá lo que llegó: costo, precio de venta y cantidad"
+            onClick={onAumento}
+          />
+        )}
         {soloPedidosMercaderia && (
           <TarjetaAccion
             icono={<IconoEntrada />}
@@ -95,7 +107,7 @@ export function MenuStock({
           icono={<IconoRegularizar />}
           titulo="Regularizar stock"
           detalle={
-            soloPedidosMercaderia
+            soloPedidosMercaderia && !onAumento
               ? "Descontar roturas, vencidos o faltantes"
               : "Aumentar o descontar · genera incidencia con motivo"
           }
@@ -1441,5 +1453,200 @@ function EditorInventario({
         {pending ? "Guardando…" : "Guardar"}
       </button>
     </form>
+  );
+}
+
+function buscarTextoLocal(valor: string) {
+  return valor.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+export function AumentoStockLocal({
+  productos,
+  pending,
+  aviso,
+  onVolver,
+  onGuardar,
+}: {
+  productos: ProductoCaja[];
+  pending: boolean;
+  aviso: ReactNode;
+  onVolver: () => void;
+  onGuardar: (data: FormData) => Promise<EstadoDeposito | void>;
+}) {
+  const [q, setQ] = useState("");
+  const [elegido, setElegido] = useState<string | null>(null);
+  const [costo, setCosto] = useState("");
+  const [precio, setPrecio] = useState("");
+  const [cantidad, setCantidad] = useState("");
+  const [errorLocal, setErrorLocal] = useState("");
+  const coincidencias = useMemo(() => {
+    const t = buscarTextoLocal(q.trim());
+    if (!t) return [];
+    return productos
+      .filter(
+        (p) =>
+          buscarTextoLocal(p.nombre).includes(t) ||
+          buscarTextoLocal(p.codigo).includes(t) ||
+          (p.codigosBarra ?? []).some((c) => buscarTextoLocal(c).includes(t)),
+      )
+      .slice(0, 12);
+  }, [productos, q]);
+  const producto = productos.find((p) => p.id === elegido) ?? null;
+
+  function elegir(p: ProductoCaja) {
+    setElegido(p.id);
+    setCosto(p.costo == null ? "" : String(p.costo));
+    setPrecio(String(p.precio || ""));
+    setCantidad("");
+    setErrorLocal("");
+  }
+
+  const stockActual = producto && typeof producto.stock === "number" ? producto.stock : null;
+  const entra = Math.round(Number(cantidad));
+  const costoN = Math.round(Number(costo));
+  const precioN = Math.round(Number(precio));
+  const ganancia =
+    Number.isFinite(costoN) && costoN > 0 && Number.isFinite(precioN) ? precioN - costoN : null;
+
+  return (
+    <section className="mx-auto max-w-5xl px-4 py-6">
+      <p className={caja.kicker}>Stock del local</p>
+      <h2 className="font-display text-2xl font-bold">Aumento de stock</h2>
+      <p className="mt-1 text-sm text-neutral-600">
+        Buscá los productos que llegaron. Cargá el costo, el precio de venta nuevo y cuántas unidades entran.
+      </p>
+      <div className="mt-3">{aviso}</div>
+      {errorLocal && <p className={`${caja.avisoErrorPlano} mt-3`}>{errorLocal}</p>}
+      <input
+        autoFocus
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setErrorLocal("");
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          const t = q.trim().toLowerCase();
+          const exacto = productos.find(
+            (p) =>
+              p.codigo.toLowerCase() === t ||
+              (p.codigosBarra ?? []).some((c) => c.toLowerCase() === t),
+          );
+          const unico = exacto ?? (coincidencias.length === 1 ? coincidencias[0] : null);
+          if (unico) elegir(unico);
+          else if (coincidencias.length === 0) setErrorLocal(`No encontramos "${q.trim()}".`);
+        }}
+        placeholder="Escaneá el código o buscá por nombre o código"
+        className={`${caja.campo} mt-3 max-w-md`}
+      />
+      <ul className="mt-2 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
+        {coincidencias.map((p) => (
+          <li key={p.id}>
+            <button
+              type="button"
+              className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm ${
+                elegido === p.id ? "bg-movipack/10" : "hover:bg-movipack/5"
+              }`}
+              onClick={() => elegir(p)}
+            >
+              <span>
+                {p.codigo} · {nombreVitrina(p.nombre)}
+              </span>
+              <span className="font-bold">{p.stock == null ? "Sin control" : p.stock}</span>
+            </button>
+          </li>
+        ))}
+        {q.trim() && coincidencias.length === 0 && (
+          <li className="px-3 py-4 text-sm text-neutral-500">Sin resultados.</li>
+        )}
+        {!q.trim() && (
+          <li className="px-3 py-4 text-sm text-neutral-500">Escribí un nombre o un código para buscar.</li>
+        )}
+      </ul>
+      {producto && (
+        <form
+          className="mt-4 grid gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!Number.isFinite(entra) || entra < 1) {
+              setErrorLocal("La cantidad que entra tiene que ser al menos 1.");
+              return;
+            }
+            if (!Number.isFinite(costoN) || costoN < 0) {
+              setErrorLocal("Ingresá el precio de costo.");
+              return;
+            }
+            if (!Number.isFinite(precioN) || precioN < 1) {
+              setErrorLocal("El precio de venta tiene que ser mayor a 0.");
+              return;
+            }
+            setErrorLocal("");
+            const data = new FormData();
+            data.set("productoId", producto.id);
+            data.set("cantidad", String(entra));
+            data.set("costo", String(costoN));
+            data.set("precio", String(precioN));
+            void onGuardar(data).then((resultado) => {
+              if (!resultado?.ok) return;
+              setElegido(null);
+              setQ("");
+              setCantidad("");
+            });
+          }}
+        >
+          <p className="text-sm font-bold">
+            {producto.codigo} · {nombreVitrina(producto.nombre)}
+            <span className="mt-1 block text-xs font-semibold text-neutral-600">
+              Stock actual: {stockActual == null ? "sin control" : stockActual}
+              {Number.isFinite(entra) && entra > 0 ? ` → queda ${(stockActual ?? 0) + entra}` : ""}
+            </span>
+          </p>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-sm font-bold">
+              Precio de costo
+              <input
+                value={textoMonto(costo)}
+                onChange={(e) => setCosto(digitosMonto(e.target.value))}
+                inputMode="numeric"
+                required
+                className={`${caja.campo} mt-1`}
+              />
+            </label>
+            <label className="text-sm font-bold">
+              Precio de venta nuevo
+              <input
+                value={textoMonto(precio)}
+                onChange={(e) => setPrecio(digitosMonto(e.target.value))}
+                inputMode="numeric"
+                required
+                className={`${caja.campo} mt-1`}
+              />
+            </label>
+            <label className="text-sm font-bold">
+              Stock que entra
+              <input
+                value={cantidad}
+                onChange={(e) => setCantidad(e.target.value.replace(/[^\d]/g, ""))}
+                inputMode="numeric"
+                required
+                className={`${caja.campo} mt-1`}
+              />
+            </label>
+          </div>
+          {ganancia != null && (
+            <p className="text-xs font-semibold text-neutral-700">
+              Ganancia {formatoPesos(ganancia)} · {Math.round((ganancia / costoN) * 1000) / 10}%
+            </p>
+          )}
+          <button type="submit" disabled={pending} className={caja.primario}>
+            {pending ? "Guardando…" : "Sumar al stock"}
+          </button>
+        </form>
+      )}
+      <button type="button" className={`${caja.boton} mt-4`} onClick={onVolver}>
+        Volver
+      </button>
+    </section>
   );
 }

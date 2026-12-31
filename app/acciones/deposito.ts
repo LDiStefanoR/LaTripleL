@@ -27,6 +27,7 @@ import { leerPermisosForm } from "@/lib/permisos-caja";
 import { esFranquiciada, puedeAdministrarFranquicias, puedeCobrar } from "@/lib/roles";
 import { conCostoDeCompra } from "@/lib/compra-operador";
 import { leerEnteroOpcional } from "@/lib/margen";
+import { stockFranquicia } from "@/lib/stock-franquicia";
 import {
   cerrarControlInventario,
   contarControlInventario,
@@ -351,7 +352,7 @@ export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposi
     const anterior = await stockFranquicia(franquiciaId, productoId);
     const baja = contado < anterior;
     const aumento = contado > anterior;
-    if (aumento) return { error: SIN_AUMENTO };
+    if (aumento && !(await exigirPermisoCaja("aumentoStock"))) return { error: SIN_AUMENTO };
     if ((baja || aumento) && motivo.length < 3) {
       return {
         error: baja
@@ -381,7 +382,11 @@ export async function regularizarStockCaja(form: FormData): Promise<EstadoDeposi
   const antesNum = typeof productoPrevio.stock === "number" ? productoPrevio.stock : null;
   const baja = antesNum != null && contado < antesNum;
   const aumento = antesNum == null || contado > (antesNum ?? 0);
-  if (!puedeAdministrarFranquicias(sesion.rol) && (antesNum == null || contado > antesNum)) {
+  if (
+    !puedeAdministrarFranquicias(sesion.rol) &&
+    (antesNum == null || contado > antesNum) &&
+    !(await exigirPermisoCaja("aumentoStock"))
+  ) {
     return { error: SIN_AUMENTO };
   }
   if ((baja || aumento) && motivo.length < 3) {
@@ -473,6 +478,63 @@ export async function cerrarControlInventarioCaja(): Promise<EstadoDeposito> {
   });
   revalidar();
   return { ok: `Control terminado: ${cierre.productosContados} productos y ${cierre.unidadesContadas} unidades.` };
+}
+
+/** Leila (o quien tenga el permiso) suma lo que llegó: costo, precio de venta y cantidad. */
+export async function aumentarStockLocalCaja(form: FormData): Promise<EstadoDeposito> {
+  const sesion = await exigirPermisoCaja("aumentoStock");
+  if (!sesion) return { error: "No tenés permiso para aumentar stock." };
+  const productoId = texto(form, "productoId");
+  const cantidad = Math.round(Number(String(form.get("cantidad") ?? "").replace(",", ".")));
+  const costo = Math.round(Number(String(form.get("costo") ?? "").replace(/[^\d]/g, "")));
+  const precioVisible = Math.round(Number(String(form.get("precio") ?? "").replace(/[^\d]/g, "")));
+  if (!Number.isFinite(cantidad) || cantidad < 1) {
+    return { error: "La cantidad que entra tiene que ser al menos 1." };
+  }
+  if (!Number.isFinite(costo) || costo < 0) return { error: "El costo no puede ser negativo." };
+  if (!Number.isFinite(precioVisible) || precioVisible < 1) {
+    return { error: "El precio de venta tiene que ser mayor a 0." };
+  }
+
+  const productos = await leerProductos();
+  const producto = productos.find((p) => p.id === productoId);
+  if (!producto) return { error: "No encontramos ese producto." };
+
+  const ajustes = await leerAjustes();
+  const franquiciaId = await franquiciaOperativa();
+  const ajena = Boolean(franquiciaId) && franquiciaId !== ID_FRANQUICIA_CASA;
+  const anterior = ajena
+    ? await stockFranquicia(franquiciaId, productoId)
+    : typeof producto.stock === "number"
+      ? producto.stock
+      : null;
+  const nuevoStock = (anterior ?? 0) + cantidad;
+  const costoAnterior = typeof producto.costo === "number" ? producto.costo : null;
+  producto.costo = costo;
+  if (costo > 0) {
+    producto.margen = Math.round(((precioVisible - costo) / costo) * 1000) / 10;
+  }
+  const factor = 1 + (ajustes.ajustePorSeccion[producto.seccion] ?? 0) / 100;
+  producto.precio = factor === 0 ? precioVisible : Math.round(precioVisible / factor);
+  producto.precioMayorista = Math.round(producto.precio * 0.9);
+  if (!ajena) producto.stock = nuevoStock;
+  await guardarProductos(productos);
+  if (ajena) await guardarStockFranquicia(franquiciaId, productoId, nuevoStock);
+
+  const aviso = await incidenciaStockDetalle({
+    email: sesion.email,
+    tipo: "aumento_stock",
+    productoCodigo: producto.codigo,
+    productoNombre: producto.nombre,
+    stockAnterior: anterior,
+    stockNuevo: nuevoStock,
+    motivo: `Aumento de stock. Entraron ${cantidad}. Costo ${costo}. Venta ${precioVisible}.`,
+  });
+  revalidar();
+  const antes = anterior == null ? "sin control" : String(anterior);
+  return {
+    ok: `${producto.codigo}: entraron ${cantidad}. Stock ${antes} → ${nuevoStock}. Costo ${costo}. Venta ${precioVisible}.${aviso}`,
+  };
 }
 
 export async function entrarStockCaja(form: FormData): Promise<EstadoDeposito> {

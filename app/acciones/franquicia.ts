@@ -20,7 +20,7 @@ import { numeroComprobanteFranquicia, pedidoParaLocal } from "@/lib/pedidos-fran
 import { permisosCajaDe, type PermisoCaja } from "@/lib/permisos-caja";
 import { esFranquiciada, esUsuarioLocal, puedeAdministrarFranquicias } from "@/lib/roles";
 import { getSesion } from "@/lib/sesion";
-import { buscarUsuarioPorEmail, crearUsuarioAdmin } from "@/lib/usuarios";
+import { buscarUsuarioPorEmail, crearUsuarioAdmin, guardarAumentoStockResponsable } from "@/lib/usuarios";
 import { leerRubros } from "@/lib/rubros";
 import { leerProductos } from "@/lib/productos";
 
@@ -231,6 +231,24 @@ export async function guardarRecepcionFranquiciaCaja(form: FormData): Promise<Es
     ok: resultado.local.recibePedidos
       ? `${resultado.local.nombre} vuelve a recibir pedidos.`
       : `${resultado.local.nombre} quedó en pausa: no le llegan pedidos.`,
+  };
+}
+
+export async function guardarAumentoStockLocalCaja(form: FormData): Promise<EstadoFranquicia> {
+  const sesion = await getSesion();
+  if (!puedeAdministrarFranquicias(sesion?.rol)) {
+    return { error: "Solo el operador central cambia este permiso." };
+  }
+  const id = String(form.get("id") ?? "").trim();
+  const permitir = form.get("permitir") === "1";
+  if (!id) return { error: "No encontramos a la responsable de ese local." };
+  const resultado = await guardarAumentoStockResponsable(id, permitir);
+  if ("error" in resultado) return { error: resultado.error };
+  revalidatePath("/caja");
+  return {
+    ok: permitir
+      ? `${resultado.usuario.nombre} puede aumentar stock y cargar costos y precios.`
+      : `${resultado.usuario.nombre} ya no puede aumentar stock ni cargar costos.`,
   };
 }
 
